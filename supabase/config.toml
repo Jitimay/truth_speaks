@@ -1,0 +1,6 @@
+project_id = "truthspeaks"
+[functions.truthbot]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = false
