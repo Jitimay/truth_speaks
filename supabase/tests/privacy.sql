@@ -77,9 +77,11 @@ begin
   if not exists(select 1 from public.debate_feed() where author_name='Anonyme' and not own)
     or exists(select 1 from public.debate_feed() where author_name='Compte privé')
     then raise exception 'Anonymity failed'; end if;
-  insert into public.blocks(blocked_id) values ('72000000-0000-4000-8000-000000000001');
-  if exists(select 1 from public.debate_feed()) or exists(select 1 from public.poll_feed())
-    then raise exception 'Blocking was not enforced'; end if;
+  -- An anonymous debate cannot be used to block, or to identify, its author.
+  if public.block_author('debate','72000000-0000-4000-8000-000000000010')
+    then raise exception 'Anonymous author was blockable'; end if;
+  if has_table_privilege('authenticated','public.blocks','insert')
+    then raise exception 'Direct block insert allowed'; end if;
 end $$;
 
 rollback;

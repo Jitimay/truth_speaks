@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:supabase/supabase.dart';
 
 import 'design.dart' show NavigationIcon;
+import 'truthbot_client.dart' show truthBotHistory, truthBotReply;
+import 'truthbot_message.dart';
 
 const liveUrl = String.fromEnvironment('SUPABASE_URL');
 const liveKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
@@ -541,6 +543,22 @@ class _LiveDebateState extends State<LiveDebate> {
           onPressed: () =>
               liveReport(context, widget.client, 'debate', widget.row['id']),
         ),
+        if (widget.row['blockable'] == true)
+          IconButton(
+            tooltip: 'Bloquer l’auteur',
+            icon: const Icon(Icons.block),
+            onPressed: () async {
+              final navigator = Navigator.of(context);
+              if (await liveBlock(
+                context,
+                widget.client,
+                'debate',
+                widget.row['id'],
+              )) {
+                navigator.pop();
+              }
+            },
+          ),
       ],
     ),
     body: SafeArea(
@@ -593,15 +611,37 @@ class _LiveDebateState extends State<LiveDebate> {
                           ListTile(
                             title: Text(item['author_name']),
                             subtitle: Text(item['body']),
-                            trailing: IconButton(
-                              tooltip: 'Signaler le commentaire',
-                              onPressed: () => liveReport(
-                                context,
-                                widget.client,
-                                'comment',
-                                item['id'],
-                              ),
-                              icon: const Icon(Icons.flag_outlined),
+                            trailing: PopupMenuButton<String>(
+                              tooltip: 'Actions sur le commentaire',
+                              onSelected: (action) async {
+                                if (action == 'report') {
+                                  await liveReport(
+                                    context,
+                                    widget.client,
+                                    'comment',
+                                    item['id'],
+                                  );
+                                } else if (await liveBlock(
+                                      context,
+                                      widget.client,
+                                      'comment',
+                                      item['id'],
+                                    ) &&
+                                    mounted) {
+                                  setState(() => replies = load());
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(
+                                  value: 'report',
+                                  child: Text('Signaler'),
+                                ),
+                                if (item['blockable'] == true)
+                                  const PopupMenuItem(
+                                    value: 'block',
+                                    child: Text('Bloquer l’auteur'),
+                                  ),
+                              ],
                             ),
                           ),
                       ],
@@ -637,6 +677,53 @@ class _LiveDebateState extends State<LiveDebate> {
       ),
     ),
   );
+}
+
+/// Blocks the author of a named debate or comment. Anonymous contributions
+/// cannot be blocked: the server refuses, so that a block never reveals who
+/// wrote them. Returns whether the author is now blocked.
+Future<bool> liveBlock(
+  BuildContext context,
+  SupabaseClient client,
+  String kind,
+  String id,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Bloquer l’auteur ?'),
+      content: const Text(
+        'Tu ne verras plus ses contributions publiées sous son nom, et il ne '
+        'verra plus les tiennes. Tu peux le débloquer depuis ton profil.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Bloquer'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+  try {
+    final blocked = await client
+        .rpc('block_author', params: {'kind': kind, 'target': id})
+        .timeout(const Duration(seconds: 12));
+    if (context.mounted) {
+      message(
+        context,
+        blocked == true ? 'Auteur bloqué.' : 'Blocage indisponible.',
+      );
+    }
+    return blocked == true;
+  } catch (_) {
+    if (context.mounted) message(context, 'Blocage indisponible.');
+    return false;
+  }
 }
 
 Future<void> liveReport(
@@ -774,12 +861,20 @@ class LiveBot extends StatefulWidget {
 
 class _LiveBotState extends State<LiveBot> {
   final input = TextEditingController();
-  final List<Map<String, String>> turns = [];
+  final scroll = ScrollController();
+  final List<Json> turns = [];
+
+  void toBottom() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && scroll.hasClients) {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+    }
+  });
   bool busy = false;
   String? failure;
   @override
   void dispose() {
     input.dispose();
+    scroll.dispose();
     super.dispose();
   }
 
@@ -792,36 +887,30 @@ class _LiveBotState extends State<LiveBot> {
       if (!retry) turns.add({'role': 'user', 'content': text});
     });
     if (!retry) input.clear();
+    toBottom();
     try {
       final response = await widget.client.functions
           .invoke(
             'truthbot',
             body: {
-              'messages': turns.reversed
-                  .take(5)
-                  .toList()
-                  .reversed
-                  .map(
-                    (turn) => {
-                      'role': turn['role'],
-                      'content': turn['content']!.characters
-                          .take(360)
-                          .toString(),
-                    },
-                  )
-                  .toList(),
+              'messages': truthBotHistory([
+                for (final turn in turns) {...turn, 'answer': turn['content']},
+              ]),
             },
           )
           .timeout(const Duration(seconds: 27));
-      final data = response.data as Json;
-      final answer = [
-        data['answer'],
-        'Affirmation non vérifiée',
-        for (final step in data['verification_steps'] as List) '• $step',
-        if (data['safety_note'] != null) data['safety_note'],
-      ].join('\n\n');
+      final reply = truthBotReply(response.data as Json);
       if (mounted) {
-        setState(() => turns.add({'role': 'assistant', 'content': answer}));
+        setState(
+          () => turns.add({
+            'role': 'assistant',
+            'content': reply['answer'],
+            'status': reply['state'],
+            'steps': reply['steps'],
+            'safety_note': reply['safety_note'],
+            'signature': reply['signature'],
+          }),
+        );
       }
     } on FunctionException catch (error) {
       if (mounted) {
@@ -836,7 +925,10 @@ class _LiveBotState extends State<LiveBot> {
         setState(() => failure = 'TruthBot est temporairement indisponible.');
       }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        toBottom();
+      }
     }
   }
 
@@ -853,14 +945,18 @@ class _LiveBotState extends State<LiveBot> {
         ),
         Expanded(
           child: ListView(
+            controller: scroll,
             padding: const EdgeInsets.all(16),
             children: [
               for (final turn in turns)
-                Card(
-                  child: ListTile(
-                    title: Text(turn['role'] == 'user' ? 'Toi' : 'TruthBot'),
-                    subtitle: Text(turn['content']!),
-                  ),
+                TruthBotMessage(
+                  text: turn['content'],
+                  fromUser: turn['role'] == 'user',
+                  status: turn['status'],
+                  steps: (turn['steps'] as List? ?? const [])
+                      .whereType<String>()
+                      .toList(),
+                  safetyNote: turn['safety_note'],
                 ),
               if (busy) const LinearProgressIndicator(),
               if (failure != null)
@@ -926,11 +1022,27 @@ class LiveProfile extends StatelessWidget {
                 })
                 .timeout(const Duration(seconds: 12));
             if (context.mounted) message(context, 'Profil enregistré.');
+          } on PostgrestException catch (error) {
+            if (context.mounted) {
+              message(
+                context,
+                error.code == '23514'
+                    ? 'Choisis un nom de 1 à 50 caractères, autre que « Anonyme » ou « Participant ».'
+                    : 'Profil indisponible.',
+              );
+            }
           } catch (_) {
             if (context.mounted) message(context, 'Profil indisponible.');
           }
         },
         child: const Text('Modifier le nom'),
+      ),
+      ListTile(
+        leading: const Icon(Icons.block),
+        title: const Text('Comptes bloqués'),
+        onTap: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => LiveBlocked(client: client)),
+        ),
       ),
       ListTile(
         leading: const Icon(Icons.fact_check_outlined),
@@ -1094,6 +1206,80 @@ class _LiveReviewState extends State<LiveReview> {
                       ),
                     ],
                   ),
+                ),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class LiveBlocked extends StatefulWidget {
+  const LiveBlocked({super.key, required this.client});
+  final SupabaseClient client;
+  @override
+  State<LiveBlocked> createState() => _LiveBlockedState();
+}
+
+class _LiveBlockedState extends State<LiveBlocked> {
+  late Future<List<Json>> accounts = load();
+  bool busy = false;
+
+  Future<List<Json>> load() async =>
+      ((await widget.client
+                  .rpc('blocked_accounts')
+                  .timeout(const Duration(seconds: 12)))
+              as List)
+          .cast<Json>();
+
+  Future<void> unblock(Json account) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await widget.client
+          .rpc('unblock_account', params: {'account': account['account']})
+          .timeout(const Duration(seconds: 12));
+      if (!mounted) return;
+      message(context, '${account['display_name']} est débloqué.');
+      setState(() => accounts = load());
+    } catch (_) {
+      if (mounted) message(context, 'Déblocage indisponible.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Comptes bloqués')),
+    body: FutureBuilder<List<Json>>(
+      future: accounts,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: () => setState(() => accounts = load()),
+              child: const Text('Liste indisponible · Réessayer'),
+            ),
+          );
+        }
+        final rows = snapshot.data ?? [];
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (rows.isEmpty)
+              const ListTile(title: Text('Aucun compte bloqué.')),
+            for (final account in rows)
+              ListTile(
+                leading: const Icon(Icons.person_off_outlined),
+                title: Text(account['display_name'] as String),
+                trailing: TextButton(
+                  onPressed: busy ? null : () => unblock(account),
+                  child: const Text('Débloquer'),
                 ),
               ),
           ],

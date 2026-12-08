@@ -50,3 +50,6 @@ app.*.map.json
 .env
 .env.*
 !.env.example
+
+# Node tooling
+node_modules/

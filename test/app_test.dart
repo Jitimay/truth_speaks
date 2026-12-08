@@ -50,6 +50,11 @@ void main() {
     await tap(find.byTooltip('Envoyer à TruthBot'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Affirmation non vérifiée'), findsOneWidget);
+    expect(find.text('Étapes de vérification'), findsOneWidget);
+    expect(
+      find.text('Retrouve la première publication de l’image.'),
+      findsOneWidget,
+    );
     await tap(find.text('Profil').last);
     expect(find.text('Ton Impact'), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -4,4 +4,8 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:networkSecurityConfig="@xml/truthbot_network_security">
+        <meta-data android:name="io.flutter.network-policy"
+            android:resource="@xml/truthbot_network_security" />
+    </application>
 </manifest>

@@ -13,6 +13,8 @@ import 'demo.dart';
 import 'design.dart';
 import 'l10n/app_localizations.dart';
 import 'live.dart';
+import 'truthbot_client.dart';
+import 'truthbot_message.dart';
 
 const categories = ['Éducation', 'Dialogue', 'Communauté'];
 
@@ -271,7 +273,7 @@ class Welcome extends StatelessWidget {
                     ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Français · Sans compte\nLes données de la démo restent sur cet appareil.',
+                    'Français · Sans compte\nLes données de la démo sont stockées sur cet appareil.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Color(0xffdbe6ff), height: 1.45),
                   ),
@@ -1614,6 +1616,17 @@ class _ChatState extends State<Chat> {
   final scroll = ScrollController();
   Timer? pending;
   String? retry;
+  String? failure;
+  bool waitingForGroq = false;
+  int requestId = 0;
+  bool get answering => waitingForGroq || pending != null;
+
+  void cancelAnswer() {
+    requestId++;
+    pending?.cancel();
+    pending = null;
+    waitingForGroq = false;
+  }
 
   @override
   void dispose() {
@@ -1629,7 +1642,49 @@ class _ChatState extends State<Chat> {
     }
   });
 
+  Future<void> answerOnline(String text) async {
+    final id = ++requestId;
+    setState(() {
+      retry = null;
+      failure = null;
+      waitingForGroq = true;
+    });
+    toBottom();
+    try {
+      final history = context.demo
+          .rows('chat')
+          .reversed
+          .takeWhile((message) => message['online'] == true)
+          .toList()
+          .reversed;
+      final result = await askTruthBot(history.toList());
+      result['online'] = true;
+      if (!mounted || requestId != id) return;
+      context.demo.update((next) => next['chat'].add(result));
+    } catch (error) {
+      if (!mounted || requestId != id) return;
+      debugPrint(
+        'TruthBot request failed: ${error is TruthBotRequestError ? error.status : error.runtimeType}',
+      );
+      setState(() {
+        retry = text;
+        failure = error is TruthBotRequestError && error.status == 429
+            ? 'Limite atteinte. Patiente une minute.'
+            : 'TruthBot est indisponible. Vérifie ta connexion et réessaie.';
+      });
+    } finally {
+      if (mounted && requestId == id) {
+        setState(() => waitingForGroq = false);
+        toBottom();
+      }
+    }
+  }
+
   void answer(String text) {
+    if (truthBotOnlineEnabled) {
+      unawaited(answerOnline(text));
+      return;
+    }
     setState(() {
       retry = null;
       pending = Timer(const Duration(milliseconds: 420), () {
@@ -1659,10 +1714,10 @@ class _ChatState extends State<Chat> {
                   !context.mounted) {
                 return;
               }
-              pending?.cancel();
               setState(() {
-                pending = null;
+                cancelAnswer();
                 retry = null;
+                failure = null;
               });
               context.demo.update((next) => next['chat'] = <Record>[]);
             },
@@ -1698,7 +1753,11 @@ class _ChatState extends State<Chat> {
                     Expanded(
                       child: column([
                         heading('Ton Assistant Anti-Désinformation', 16),
-                        note('Démo · Réponses simulées'),
+                        note(
+                          truthBotOnlineEnabled
+                              ? 'Groq · Messages envoyés en ligne'
+                              : 'Démo · Réponses simulées',
+                        ),
                       ]),
                     ),
                   ],
@@ -1710,21 +1769,21 @@ class _ChatState extends State<Chat> {
                 controller: scroll,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 children: [
-                  bubble(
-                    'Bonjour ! Partage une affirmation ou demande comment vérifier un message.',
-                    false,
+                  const TruthBotMessage(
+                    text:
+                        'Bonjour ! Partage une affirmation ou demande comment vérifier un message.',
                   ),
                   for (final message in messages)
-                    bubble(
-                      [
-                        message['answer'],
-                        if (message['state'] != null) message['state'],
-                        for (final step in (message['steps'] as List? ?? []))
-                          '• $step',
-                      ].join('\n\n'),
-                      message['role'] == 'user',
+                    TruthBotMessage(
+                      text: message['answer'],
+                      fromUser: message['role'] == 'user',
+                      status: message['state'],
+                      steps: (message['steps'] as List? ?? const [])
+                          .whereType<String>()
+                          .toList(),
+                      safetyNote: message['safety_note'],
                     ),
-                  if (pending != null)
+                  if (answering)
                     Row(
                       children: [
                         const SizedBox(
@@ -1734,9 +1793,8 @@ class _ChatState extends State<Chat> {
                         ),
                         TextButton(
                           onPressed: () {
-                            pending?.cancel();
                             setState(() {
-                              pending = null;
+                              cancelAnswer();
                               retry = messages.lastOrNull?['answer'];
                             });
                           },
@@ -1744,6 +1802,7 @@ class _ChatState extends State<Chat> {
                         ),
                       ],
                     ),
+                  if (failure != null) Text(failure!),
                   if (retry != null)
                     TextButton(
                       onPressed: () => answer(retry!),
@@ -1759,7 +1818,7 @@ class _ChatState extends State<Chat> {
                   Expanded(
                     child: TextField(
                       controller: input,
-                      maxLength: 1600,
+                      maxLength: truthBotOnlineEnabled ? 360 : 1600,
                       decoration: const InputDecoration(
                         hintText: 'Écris ton message…',
                         counterText: '',
@@ -1769,7 +1828,7 @@ class _ChatState extends State<Chat> {
                   const SizedBox(width: 8),
                   IconButton.filled(
                     tooltip: 'Envoyer à TruthBot',
-                    onPressed: pending != null
+                    onPressed: answering
                         ? null
                         : () {
                             final text = input.text.trim();
@@ -1778,6 +1837,7 @@ class _ChatState extends State<Chat> {
                               (next) => next['chat'].add({
                                 'role': 'user',
                                 'answer': text,
+                                if (truthBotOnlineEnabled) 'online': true,
                               }),
                               activity: true,
                             );
@@ -1794,32 +1854,6 @@ class _ChatState extends State<Chat> {
       ),
     );
   }
-
-  Widget bubble(String text, bool user) => Align(
-    alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-    child: FractionallySizedBox(
-      widthFactor: .86,
-      alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
-        decoration: BoxDecoration(
-          color: user ? blue : Colors.white,
-          border: Border.all(color: user ? blue : line),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(17),
-            topRight: const Radius.circular(17),
-            bottomLeft: Radius.circular(user ? 17 : 5),
-            bottomRight: Radius.circular(user ? 5 : 17),
-          ),
-        ),
-        child: Text(
-          text,
-          style: TextStyle(color: user ? Colors.white : ink, height: 1.45),
-        ),
-      ),
-    ),
-  );
 }
 
 class Challenge extends StatelessWidget {
