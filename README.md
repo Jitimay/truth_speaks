@@ -46,13 +46,38 @@ flutter run \
   --dart-define=SUPABASE_PUBLISHABLE_KEY=your-public-key
 ```
 
-With those values set, the welcome screen offers **Se connecter en ligne**. The Android preview supports email/password sign-up and sign-in, sign-out, account deletion, published alerts and sources, debates and comments, likes, reports, poll creation and voting, profile name editing, a role-gated review queue, and the server-backed TruthBot chat. Sessions and chat in the preview are held in memory. The browser build is for the offline demo. Deploy the [account deletion function](supabase/functions/delete-account/index.ts) if you enable this preview. It derives the deletion target from the authenticated session and requires a sign-in within five minutes. The service-role secret belongs only in the Edge Function runtime.
+With those values set, the welcome screen offers **Se connecter en ligne**. The Android and iOS preview supports email/password and Google sign-up and sign-in, sign-out, account deletion, published alerts and sources, debates and comments, likes, reports, poll creation and voting, profile name editing, a role-gated review queue, and the server-backed TruthBot chat. The session is kept in the iOS Keychain or Android encrypted storage, so participants stay signed in across restarts; signing out or deleting the account removes it. Online TruthBot chat is held in memory. The browser build is for the offline demo. Deploy the [account deletion function](supabase/functions/delete-account/index.ts) if you enable this preview. It derives the deletion target from the authenticated session and requires a sign-in within five minutes. The service-role secret belongs only in the Edge Function runtime.
 
 New online contributions remain pending for human review. An authorized database operator can assign reviewer roles via `public.team_roles`. Authenticated reviewers can call `pending_reviews` and `review_content` with their user JWT. Verifiers can call `publish_alert` with evidence and a rationale. Publication and reviewer decisions are audited. Apply the SQL privacy checks on a disposable database using a database owner connection.
 
 ```sh
 psql "$TRUTHSPEAKS_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/privacy.sql
 ```
+
+## Sign in with Google
+
+The app signs in with Google on the device and exchanges the Google ID token with Supabase (`signInWithIdToken`), so no browser redirect or deep link is needed. Each sign-in carries a hashed random nonce that Supabase checks. The app does not copy the Google name into the TruthSpeaks profile: participants choose their display name, which matters for a platform about sensitive topics.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), configure the **OAuth consent screen** (external, app name, support email, privacy policy URL). The app requests only the basic `openid`, `email` and `profile` scopes.
+2. Under **Credentials → Create OAuth client ID**, create:
+   - a **Web application** client: its ID is `GOOGLE_WEB_CLIENT_ID`; its secret goes only into Supabase;
+   - an **Android** client for package `bi.truthspeaks.truth_speaks` **for each signing key**: your debug key, your upload key and, once the app is on Google Play, the Play App Signing key (Play Console → Test and release → App integrity → App signing). Without the right SHA-1, Google sign-in fails on that build. Print the debug and upload SHA-1 fingerprints with:
+     ```sh
+     (cd android && ./gradlew signingReport)          # debug, and release once key.properties exists
+     keytool -list -v -keystore ~/truthspeaks-upload.jks -alias upload
+     ```
+   - an **iOS** client for bundle ID `bi.truthspeaks.truthSpeaks` (or your own): its ID is `GOOGLE_IOS_CLIENT_ID`. Copy [ios/Flutter/GoogleSignIn.xcconfig.example](ios/Flutter/GoogleSignIn.xcconfig.example) to `ios/Flutter/GoogleSignIn.xcconfig` and set its iOS URL scheme.
+3. In Supabase, open **Authentication → Sign In / Providers → Google**, enable it, enter the web and iOS client IDs comma-separated (web first) and the web client secret, and leave **Skip nonce checks** off. For the local CLI stack, [supabase/config.toml](supabase/config.toml) reads the same values from `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` and `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET`.
+4. Build with the client IDs. The **Continuer avec Google** button appears only when they are set:
+   ```sh
+   flutter build apk --release \
+     --dart-define=SUPABASE_URL=https://your-project.supabase.co \
+     --dart-define=SUPABASE_PUBLISHABLE_KEY=your-public-key \
+     --dart-define=GOOGLE_WEB_CLIENT_ID=1234-abc.apps.googleusercontent.com \
+     --dart-define=GOOGLE_IOS_CLIENT_ID=1234-def.apps.googleusercontent.com
+   ```
+
+Account deletion requires a sign-in within the last five minutes. A participant who stayed signed in is asked to sign out and sign in again first.
 
 ## Blocking and anonymity
 
@@ -93,19 +118,20 @@ These steps need your accounts and cannot be done from the repository:
 
 - [ ] Android: create the upload keystore and `android/key.properties`, enrol in Play App Signing, and back up the keystore.
 - [ ] iOS: set the signing team and a bundle identifier you own in Xcode.
+- [ ] Google: publish the OAuth consent screen, create the web, Android and iOS clients, and register the SHA-1 of the debug, upload and Play App Signing keys (see [Sign in with Google](#sign-in-with-google)).
 - [ ] Groq: set a monthly spend limit on the project whose key TruthBot uses.
 - [ ] Vercel (if you ship `TRUTHBOT_URL`): add a Firewall rate limit on `/api/truthbot`, and set `GROQ_API_KEY` and `TRUTHBOT_SIGNING_KEY`. The endpoint is public by design; anyone can extract its URL from the app.
-- [ ] Supabase: apply all migrations, set the Edge Function secrets, deploy `truthbot` and `delete-account`, enable email confirmation, configure custom SMTP and Auth rate limits, and assign reviewer roles in `public.team_roles`.
-- [ ] Run the end-to-end path once against the production project: sign up, post, review, vote, block, TruthBot, delete account.
+- [ ] Supabase: enable the Google provider with both client IDs and the web secret, apply all migrations, set the Edge Function secrets, deploy `truthbot` and `delete-account`, enable email confirmation, configure custom SMTP and Auth rate limits, and assign reviewer roles in `public.team_roles`.
+- [ ] Run the end-to-end path once against the production project: sign up with email and with Google, restart the app to confirm the session is kept, post, review, vote, block, TruthBot, delete account.
 - [ ] Publish a privacy policy that covers the TruthBot data sent to Groq, then fill in the store data-safety forms.
 
 ## Verification and remaining work
 
 - The debug APK built and launched on a Pixel 9 emulator with Wi-Fi and mobile data disabled. The smoke test opened all five tabs, inspected a fictional alert and voted in a poll.
-- Flutter static analysis and seven Flutter tests pass. The tests exercise the five tabs, fictional alert filtering and detail, polls and duplicate-vote handling, local persistence, TruthBot uncertainty, anonymous comments, likes, reporting, the local review queue and signed TruthBot history.
+- Flutter static analysis and eleven Flutter tests pass, including session restore, refresh failure and sign-out for persisted online sessions. The tests exercise the five tabs, fictional alert filtering and detail, polls and duplicate-vote handling, local persistence, TruthBot uncertainty, anonymous comments, likes, reporting, the local review queue and signed TruthBot history.
 - The SQL migrations, seed and privacy tests passed in PGlite with a minimal Supabase Auth schema and simulated JWT claims. The tests cover cross-user reads, reviewer permissions, anonymity, blocking and closed, duplicate and cross-poll votes.
 - Seven TruthBot unit tests cover request limits, signed and forged history, link removal and provider failures. The shared module and the Vercel function type-check with TypeScript; CI type-checks the Edge Functions with Deno.
-- The online preview still needs an end-to-end test against a Supabase project and Groq. Online sessions are not persisted: participants sign in again after restarting the app. The mobile UI has no online alert editor, automated moderation, appeals, account data export, password reset, realtime subscriptions, durable online chat, or full live notifications and challenges. Kirundi and English translations have yet to be implemented and reviewed.
+- The online preview still needs an end-to-end test against a Supabase project and Groq. The mobile UI has no online alert editor, automated moderation, appeals, account data export, password reset, realtime subscriptions, durable online chat, or full live notifications and challenges. Kirundi and English translations have yet to be implemented and reviewed.
 - The local reviewer queue can resolve reports about demo debates, comments and polls. The fictional alert catalogue is bundled with the app.
 
 ## Test Groq on the Android emulator

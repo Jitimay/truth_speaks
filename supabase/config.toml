@@ -4,3 +4,11 @@ verify_jwt = false
 
 [functions.delete-account]
 verify_jwt = false
+
+# Sign in with Google (native ID tokens). client_id lists the web client ID
+# first, then the iOS client ID; the secret belongs to the web client.
+[auth.external.google]
+enabled = true
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+skip_nonce_check = false

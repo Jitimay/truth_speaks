@@ -15,6 +15,9 @@ dependencies:
   hugeicons: ^1.2.0
   shared_preferences: ^2.5.5
   supabase: ^2.16.1
+  google_sign_in: ^7.2.0
+  flutter_secure_storage: ^11.2.0
+  crypto: ^3.0.8
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -1,1 +1,6 @@
 #include "Generated.xcconfig"
+
+// Google Sign-In URL scheme. Override in GoogleSignIn.xcconfig (see the
+// .example file); the placeholder keeps builds working without Google.
+GOOGLE_REVERSED_CLIENT_ID = truthspeaks-google-unconfigured
+#include? "GoogleSignIn.xcconfig"

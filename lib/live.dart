@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase/supabase.dart';
 
 import 'design.dart' show NavigationIcon;
+import 'live_auth.dart';
 import 'truthbot_client.dart' show truthBotHistory, truthBotReply;
 import 'truthbot_message.dart';
 
@@ -17,7 +18,8 @@ bool get liveConfigured =>
 typedef Json = Map<String, dynamic>;
 
 class LivePage extends StatefulWidget {
-  const LivePage({super.key});
+  const LivePage({super.key, this.sessionStore = const SecureSessionStore()});
+  final SessionStore sessionStore;
   @override
   State<LivePage> createState() => _LivePageState();
 }
@@ -28,17 +30,87 @@ class _LivePageState extends State<LivePage> {
     liveKey,
     authOptions: const AuthClientOptions(authFlowType: AuthFlowType.implicit),
   );
+  late final persistence = SessionPersistence(client.auth, widget.sessionStore);
+  late final StreamSubscription<AuthState> authChanges;
   final email = TextEditingController();
   final password = TextEditingController();
   bool busy = false;
+  bool restoring = true;
+  bool restoreFailed = false;
   String? error;
 
   @override
+  void initState() {
+    super.initState();
+    persistence;
+    authChanges = client.auth.onAuthStateChange.listen((_) {
+      if (mounted) setState(() {});
+    }, onError: (Object _) {});
+    unawaited(restore());
+  }
+
+  @override
   void dispose() {
+    unawaited(authChanges.cancel());
+    unawaited(persistence.dispose());
     email.dispose();
     password.dispose();
     unawaited(client.dispose());
     super.dispose();
+  }
+
+  Future<void> restore() async {
+    setState(() {
+      restoring = true;
+      restoreFailed = false;
+      error = null;
+    });
+    try {
+      await persistence.restore();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          restoreFailed = true;
+          error = 'Reconnexion impossible. Vérifie ta connexion.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => restoring = false);
+    }
+  }
+
+  Future<void> signInWithGoogle() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await GoogleAuth.instance.signIn(client.auth);
+    } on AuthException {
+      if (mounted) {
+        setState(() => error = 'Connexion Google refusée par le service.');
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error =
+              'Connexion Google impossible. Vérifie ta connexion puis réessaie.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> signOut() async {
+    try {
+      await client.auth.signOut(scope: SignOutScope.local);
+    } finally {
+      await GoogleAuth.instance.signOut();
+      await persistence.flush();
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> authenticate({bool signUp = false}) async {
@@ -93,17 +165,11 @@ class _LivePageState extends State<LivePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (restoring) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     if (client.auth.currentSession != null) {
-      return LiveCommunity(
-        client: client,
-        onSignOut: () async {
-          try {
-            await client.auth.signOut(scope: SignOutScope.local);
-          } finally {
-            if (mounted) setState(() {});
-          }
-        },
-      );
+      return LiveCommunity(client: client, onSignOut: signOut);
     }
     return Scaffold(
       appBar: AppBar(title: const Text('TruthSpeaks en ligne')),
@@ -111,9 +177,23 @@ class _LivePageState extends State<LivePage> {
         padding: const EdgeInsets.all(16),
         children: [
           const Text(
-            'Connexion au service Supabase configuré sur cet appareil.',
+            'Connecte-toi pour participer aux débats et aux sondages.',
           ),
           const SizedBox(height: 16),
+          if (googleSignInConfigured) ...[
+            FilledButton.tonalIcon(
+              onPressed: busy ? null : signInWithGoogle,
+              icon: const Icon(Icons.account_circle_outlined),
+              label: const Text('Continuer avec Google'),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'ou avec ton adresse e-mail',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
           TextField(
             controller: email,
             keyboardType: TextInputType.emailAddress,
@@ -129,6 +209,11 @@ class _LivePageState extends State<LivePage> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(error!),
+            ),
+          if (restoreFailed)
+            TextButton(
+              onPressed: busy ? null : restore,
+              child: const Text('Réessayer la reconnexion'),
             ),
           const SizedBox(height: 12),
           FilledButton(
@@ -1084,7 +1169,7 @@ class LiveProfile extends StatelessWidget {
               message(
                 context,
                 error.status == 403
-                    ? 'Reconnecte-toi puis réessaie dans les cinq minutes.'
+                    ? 'Par sécurité, déconnecte-toi, reconnecte-toi, puis réessaie dans les cinq minutes.'
                     : 'Suppression indisponible.',
               );
             }
