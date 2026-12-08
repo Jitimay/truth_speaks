@@ -179,7 +179,7 @@ The Android emulator uses its host loopback alias to reach the server. Open the 
 
 ## Host only TruthBot for shared mobile builds
 
-The Vercel function in [api/truthbot.ts](api/truthbot.ts) serves `/api/truthbot`. The Android and iOS app can use this HTTPS endpoint from demo mode without a Supabase account. Sending a message requires internet access and shares recent messages from that online conversation with Groq. The other demo screens continue to work offline.
+The Vercel function in [api/truthbot.ts](api/truthbot.ts) serves `/api/truthbot`. The Android and iOS app use this HTTPS endpoint in demo and signed-in mode when built with `TRUTHBOT_URL`. Demo mode requires no Supabase account. Without that URL, signed-in mode calls the Supabase Edge Function. Sending a message requires internet access and shares recent messages from that online conversation with Groq. The other demo screens continue to work offline.
 
 Deploy the API and shared Groq module as a Vercel project. From the repository root:
 

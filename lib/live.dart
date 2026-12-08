@@ -5,9 +5,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase/supabase.dart';
 
-import 'design.dart' show NavigationIcon;
+import 'community_ui.dart';
+import 'design.dart';
 import 'live_auth.dart';
-import 'truthbot_client.dart' show truthBotHistory, truthBotReply;
+import 'truthbot_client.dart'
+    show
+        askTruthBot,
+        truthBotOnlineEnabled,
+        truthBotHistory,
+        truthBotReply,
+        TruthBotRequestError;
 import 'truthbot_message.dart';
 
 const liveUrl = String.fromEnvironment('SUPABASE_URL');
@@ -163,6 +170,84 @@ class _LivePageState extends State<LivePage> {
     }
   }
 
+  Future<void> recoverPassword() async {
+    if (busy) return;
+    final recovery = PasswordRecovery(client.auth);
+    final address = await liveForm(
+      context,
+      'Mot de passe oublié',
+      ['Adresse e-mail'],
+      initial: [email.text.trim()],
+    );
+    if (address == null || !mounted) return;
+    if (!address.single.contains('@')) {
+      setState(() => error = 'Saisis une adresse e-mail valide.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await recovery.sendCode(address.single);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = 'Envoi du code impossible. Réessaie dans quelques minutes.';
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => busy = false);
+    email.text = address.single;
+    final fields = await liveForm(context, 'Code envoyé à ${address.single}', [
+      'Code à 6 chiffres',
+      'Nouveau mot de passe',
+    ]);
+    if (fields == null || !mounted) return;
+    if (!PasswordRecovery.validCode(fields[0]) ||
+        !PasswordRecovery.validPassword(fields[1])) {
+      setState(
+        () => error =
+            'Saisis le code à 6 chiffres et un mot de passe de huit caractères minimum.',
+      );
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await recovery.reset(
+        email: address.single,
+        code: fields[0],
+        newPassword: fields[1],
+      );
+      if (mounted) message(context, 'Mot de passe modifié.');
+    } on AuthException catch (failure) {
+      if (mounted) {
+        setState(
+          () => error = switch (failure.code) {
+            'same_password' => 'Choisis un mot de passe différent de l’ancien.',
+            'weak_password' => 'Ce mot de passe est trop faible.',
+            _ => 'Code invalide ou expiré. Demande un nouveau code.',
+          },
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error =
+              'Service indisponible. Vérifie ta connexion puis réessaie.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (restoring) {
@@ -171,62 +256,64 @@ class _LivePageState extends State<LivePage> {
     if (client.auth.currentSession != null) {
       return LiveCommunity(client: client, onSignOut: signOut);
     }
-    return Scaffold(
-      appBar: AppBar(title: const Text('TruthSpeaks en ligne')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const Text(
-            'Connecte-toi pour participer aux débats et aux sondages.',
+    return CommunityPage(
+      title: 'TruthSpeaks',
+      brand: true,
+      children: [
+        heading('Connexion', 22),
+        const SizedBox(height: 8),
+        const Text('Connecte-toi pour participer aux débats et aux sondages.'),
+        const SizedBox(height: 16),
+        if (googleSignInConfigured) ...[
+          FilledButton.tonalIcon(
+            onPressed: busy ? null : signInWithGoogle,
+            icon: const Icon(Icons.account_circle_outlined),
+            label: const Text('Continuer avec Google'),
           ),
-          const SizedBox(height: 16),
-          if (googleSignInConfigured) ...[
-            FilledButton.tonalIcon(
-              onPressed: busy ? null : signInWithGoogle,
-              icon: const Icon(Icons.account_circle_outlined),
-              label: const Text('Continuer avec Google'),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'ou avec ton adresse e-mail',
+              textAlign: TextAlign.center,
             ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                'ou avec ton adresse e-mail',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ],
-          TextField(
-            controller: email,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(labelText: 'Adresse e-mail'),
           ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: password,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Mot de passe'),
-          ),
-          if (error != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(error!),
-            ),
-          if (restoreFailed)
-            TextButton(
-              onPressed: busy ? null : restore,
-              child: const Text('Réessayer la reconnexion'),
-            ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: busy ? null : () => authenticate(),
-            child: const Text('Se connecter'),
-          ),
-          OutlinedButton(
-            onPressed: busy ? null : () => authenticate(signUp: true),
-            child: const Text('Créer un compte'),
-          ),
-          if (busy) const LinearProgressIndicator(),
         ],
-      ),
+        TextField(
+          controller: email,
+          keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(labelText: 'Adresse e-mail'),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: password,
+          obscureText: true,
+          decoration: const InputDecoration(labelText: 'Mot de passe'),
+        ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(error!),
+          ),
+        if (restoreFailed)
+          TextButton(
+            onPressed: busy ? null : restore,
+            child: const Text('Réessayer la reconnexion'),
+          ),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: busy ? null : () => authenticate(),
+          child: const Text('Se connecter'),
+        ),
+        OutlinedButton(
+          onPressed: busy ? null : () => authenticate(signUp: true),
+          child: const Text('Créer un compte'),
+        ),
+        TextButton(
+          onPressed: busy ? null : recoverPassword,
+          child: const Text('Mot de passe oublié ?'),
+        ),
+        if (busy) const LinearProgressIndicator(),
+      ],
     );
   }
 }
@@ -244,22 +331,18 @@ class LiveCommunity extends StatefulWidget {
 }
 
 class _LiveCommunityState extends State<LiveCommunity> {
-  static const sections = [
-    'Alertes',
-    'Débats',
-    'Sondages',
-    'TruthBot',
-    'Profil',
-  ];
-  static const icons = [
-    NavigationIcon.alerts,
-    NavigationIcon.debates,
-    NavigationIcon.polls,
-    NavigationIcon.bot,
-    NavigationIcon.profile,
-  ];
   int index = 0;
-  late Future<List<Json>> feed = load(0);
+  Future<List<Json>>? feed;
+  late Future<List<Json>> homeDebates = loadPreview(1);
+  late Future<List<Json>> homePolls = loadPreview(2);
+  final search = TextEditingController();
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   SupabaseClient get client => widget.client;
 
   Future<List<Json>> load(int tab) async {
@@ -270,7 +353,7 @@ class _LiveCommunityState extends State<LiveCommunity> {
             .select(
               'id,title,claim,explanation,verification,published_at,verified_at,correction_note,fictional',
             )
-            .order('published_at')
+            .order('published_at', ascending: false)
             .limit(30),
       1 => client.rpc('debate_feed', params: {'page_size': 30}),
       2 => client.rpc('poll_feed', params: {'page_size': 30}),
@@ -290,46 +373,76 @@ class _LiveCommunityState extends State<LiveCommunity> {
     }
   }
 
+  Future<List<Json>> loadPreview(int tab) {
+    final request = load(tab);
+    // The preview may be below the fold when its request fails.
+    unawaited(request.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+    return request;
+  }
+
+  Future<void> refreshHome() async {
+    setState(() {
+      homeDebates = load(1);
+      homePolls = load(2);
+    });
+    try {
+      await Future.wait([homeDebates, homePolls]);
+    } catch (_) {
+      // Each preview renders its own error and retry action.
+    }
+  }
+
   void select(int tab) {
     if (tab == index) return;
     setState(() {
       index = tab;
-      if (tab < 3) feed = load(tab);
+      if (tab == 1 || tab == 2) feed = load(tab);
     });
   }
 
-  Future<void> open(Json row) async {
-    final selected = index;
-    if (selected == 0) {
-      await showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) => LiveAlert(client: client, row: row),
-      );
+  Future<void> open(Json row, int tab) async {
+    final previous = index;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => tab == 1
+            ? LiveDebate(client: client, row: row)
+            : LivePoll(client: client, row: row),
+      ),
+    );
+    if (!mounted || previous != index) return;
+    if (previous == 0) {
+      await refreshHome();
     } else {
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => selected == 1
-              ? LiveDebate(client: client, row: row)
-              : LivePoll(client: client, row: row),
-        ),
-      );
-      if (mounted && selected == index) await refresh();
+      await refresh();
     }
   }
 
-  Future<void> create() async {
-    final selected = index;
-    final debate = selected == 1;
-    final values = await liveForm(
-      context,
-      debate ? 'Créer un débat' : 'Créer un sondage',
-      debate
-          ? ['Titre', 'Description', 'Catégorie', 'Anonyme ? oui / non']
-          : ['Question', 'Catégorie', 'Choix (un par ligne, 2 à 6)'],
-      initial: debate ? ['', '', 'Éducation', 'non'] : ['', 'Communauté'],
-    );
-    if (values == null || !mounted) return;
+  void openAlerts() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => LiveAlerts(load: () => load(0), client: client),
+    ),
+  );
+
+  Future<void> create([int? tab]) async {
+    final previous = index;
+    final debate = (tab ?? previous) == 1;
+    List<String>? values = debate
+        ? ['', '', 'Éducation', 'non']
+        : ['', 'Communauté', ''];
+    String? problem;
+    do {
+      // Reopen the form with what was typed until it passes the checks.
+      values = await liveForm(
+        context,
+        problem ?? (debate ? 'Créer un débat' : 'Créer un sondage'),
+        debate
+            ? ['Titre', 'Description', 'Catégorie', 'Anonyme ? oui / non']
+            : ['Question', 'Catégorie', 'Choix (un par ligne, 2 à 6)'],
+        initial: values!,
+      );
+      if (values == null || !mounted) return;
+      problem = debate ? debateProblem(values) : pollProblem(values);
+    } while (problem != null);
     try {
       if (debate) {
         await client
@@ -350,104 +463,382 @@ class _LiveCommunityState extends State<LiveCommunity> {
               params: {
                 'question_arg': values[0],
                 'category_arg': values[1],
-                'choices': values[2]
-                    .split('\n')
-                    .map((choice) => choice.trim())
-                    .where((choice) => choice.isNotEmpty)
-                    .toList(),
+                'choices': pollChoices(values[2]),
               },
             )
             .timeout(const Duration(seconds: 12));
       }
       if (!mounted) return;
       message(context, 'Contribution envoyée en révision.');
-      if (selected == index) await refresh();
-    } catch (_) {
+      if (previous == index) {
+        if (index == 0) {
+          await refreshHome();
+        } else {
+          await refresh();
+        }
+      }
+    } catch (error) {
       if (mounted) {
         message(
           context,
-          'Enregistrement impossible. Vérifie les champs ou réessaie.',
+          isRateLimited(error)
+              ? 'Trop de contributions d’un coup. Réessaie dans une minute.'
+              : 'Enregistrement impossible. Vérifie ta connexion puis réessaie.',
         );
       }
     }
   }
 
+  Widget discussion(Json row) => DiscussionCard(
+    title: row['title'],
+    category: row['category'],
+    byline: '${row['comment_count']} commentaire(s) · ${row['author_name']}',
+    onTap: () => open(row, 1),
+  );
+
+  Widget listState(
+    Future<List<Json>>? future,
+    Future<void> Function() retry,
+    Widget Function(List<Json>) content,
+  ) => FutureBuilder<List<Json>>(
+    future: future,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const LinearProgressIndicator();
+      }
+      if (snapshot.hasError) {
+        return Panel(
+          child: TextButton(
+            onPressed: retry,
+            child: const Text('Service indisponible · Réessayer'),
+          ),
+        );
+      }
+      return content(snapshot.data ?? []);
+    },
+  );
+
+  Widget home() => CommunityPage(
+    title: 'TruthSpeaks',
+    brand: true,
+    refresh: refreshHome,
+    actions: [
+      IconButton(
+        tooltip: 'Profil',
+        onPressed: () => select(4),
+        icon: const Icon(Icons.account_circle_outlined),
+      ),
+    ],
+    children: [
+      HomeAlert(onTap: openAlerts),
+      Padding(
+        padding: const EdgeInsets.only(top: 9, bottom: 4),
+        child: Row(
+          children: [
+            Expanded(child: heading('Débats')),
+            TextButton(
+              onPressed: () => select(1),
+              child: const Text('Voir tout'),
+            ),
+          ],
+        ),
+      ),
+      listState(
+        homeDebates,
+        refreshHome,
+        (rows) => column([
+          if (rows.isEmpty) emptyContributions(1),
+          for (final row in rows.take(2)) discussion(row),
+        ]),
+      ),
+      section('Sondages récents'),
+      listState(
+        homePolls,
+        refreshHome,
+        (rows) => column([
+          if (rows.isEmpty) emptyContributions(2),
+          for (final row in rows.take(1))
+            Panel(
+              onTap: () => open(row, 2),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const IconTile(Icons.bar_chart),
+                title: heading(row['question'], 16),
+                trailing: const Icon(Icons.chevron_right),
+              ),
+            ),
+        ]),
+      ),
+    ],
+  );
+
+  Widget emptyContributions(int tab) {
+    final debates = tab == 1;
+    return Panel(
+      child: column([
+        heading(debates ? 'Aucun débat publié' : 'Aucun sondage publié', 16),
+        const SizedBox(height: 5),
+        const Text('Les contributions apparaissent après validation.'),
+        TextButton.icon(
+          onPressed: () => create(tab),
+          icon: const Icon(Icons.add),
+          label: Text(debates ? 'Proposer un débat' : 'Proposer un sondage'),
+        ),
+      ]),
+    );
+  }
+
+  Widget contributions(int tab) {
+    final debates = tab == 1;
+    return CommunityPage(
+      title: debates ? 'Débats' : 'Sondages',
+      refresh: refresh,
+      fab: FloatingActionButton.extended(
+        onPressed: create,
+        label: Text(debates ? 'Créer un débat' : 'Créer un sondage'),
+        icon: const Icon(Icons.add),
+      ),
+      children: [
+        if (debates) ...[
+          TextField(
+            controller: search,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Rechercher un débat',
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        listState(feed, refresh, (rows) {
+          final query = search.text.trim().toLowerCase();
+          final visible = !debates || query.isEmpty
+              ? rows
+              : rows
+                    .where(
+                      (row) =>
+                          '${row['title']} ${row['body']} ${row['category']}'
+                              .toLowerCase()
+                              .contains(query),
+                    )
+                    .toList();
+          return column([
+            if (rows.isEmpty)
+              emptyContributions(tab)
+            else if (visible.isEmpty)
+              const Panel(
+                child: Text('Aucun débat ne correspond à ta recherche.'),
+              ),
+            for (final row in visible)
+              if (debates)
+                discussion(row)
+              else
+                livePollCard(row, onOpen: () => open(row, 2)),
+          ]);
+        }),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(sections[index])),
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: index,
-      onDestinationSelected: select,
-      destinations: [
-        for (var tab = 0; tab < sections.length; tab++)
-          icons[tab].destination(sections[tab]),
-      ],
-    ),
-    floatingActionButton: index == 1 || index == 2
-        ? FloatingActionButton.extended(
-            onPressed: create,
-            label: Text(index == 1 ? 'Créer un débat' : 'Créer un sondage'),
-            icon: const Icon(Icons.add),
-          )
-        : null,
+    bottomNavigationBar: TruthNavigation(index: index, onSelected: select),
     body: IndexedStack(
-      index: index < 3 ? 0 : index - 2,
+      index: index,
       children: [
-        if (index < 3)
-          FutureBuilder<List<Json>>(
-            future: feed,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (snapshot.hasError) {
-                return Center(
-                  child: TextButton(
-                    onPressed: refresh,
-                    child: const Text('Service indisponible · Réessayer'),
-                  ),
-                );
-              }
-              final rows = snapshot.data ?? [];
-              return RefreshIndicator(
-                onRefresh: refresh,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
-                  children: [
-                    if (rows.isEmpty)
-                      const ListTile(title: Text('Aucun contenu disponible.')),
-                    for (final row in rows)
-                      Card(
-                        child: ListTile(
-                          title: Text(
-                            (row['title'] ?? row['question']) as String,
-                          ),
-                          subtitle: Text(
-                            index == 0
-                                ? (row['fictional'] == true
-                                      ? 'Exercice fictif'
-                                      : 'Alerte publiée')
-                                : index == 1
-                                ? '${row['category']} · ${row['comment_count']} commentaire(s)'
-                                : row['category'] as String,
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => open(row),
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-        if (index >= 3) const SizedBox.shrink(),
-        LiveBot(client: client),
-        LiveProfile(client: client, onSignOut: widget.onSignOut),
+        if (index == 0) home() else const SizedBox.shrink(),
+        if (index == 1) contributions(1) else const SizedBox.shrink(),
+        if (index == 2) contributions(2) else const SizedBox.shrink(),
+        Scaffold(
+          appBar: AppBar(title: heading('TruthBot', 22)),
+          body: LiveBot(client: client),
+        ),
+        CommunityPage(
+          title: 'Profil',
+          children: [LiveProfile(client: client, onSignOut: widget.onSignOut)],
+        ),
       ],
     ),
   );
 }
+
+Widget livePollCard(
+  Json row, {
+  List<Json>? options,
+  String? voted,
+  VoidCallback? onOpen,
+  ValueChanged<int>? onVote,
+}) {
+  final choices = options ?? (row['options'] as List? ?? const []).cast<Json>();
+  final selected = voted ?? row['own_vote'];
+  final selectedIndex = choices.indexWhere(
+    (option) => option['id'] == selected,
+  );
+  final closes = DateTime.tryParse(row['closes_at'] as String? ?? '');
+  return PollResultsCard(
+    title: row['question'],
+    category: row['category'],
+    choices: [for (final option in choices) option['label'] as String],
+    counts: [for (final option in choices) option['votes'] as int],
+    closed: closes != null && !closes.isAfter(DateTime.now()),
+    selected: selectedIndex < 0 ? null : selectedIndex,
+    onOpen: onOpen,
+    onVote: onVote,
+  );
+}
+
+class LiveAlerts extends StatefulWidget {
+  const LiveAlerts({super.key, required this.load, required this.client});
+  final Future<List<Json>> Function() load;
+  final SupabaseClient client;
+
+  @override
+  State<LiveAlerts> createState() => _LiveAlertsState();
+}
+
+class _LiveAlertsState extends State<LiveAlerts> {
+  late Future<List<Json>> alerts = widget.load();
+  String selected = 'Toutes';
+
+  Future<void> refresh() async {
+    final request = widget.load();
+    setState(() => alerts = request);
+    try {
+      await request;
+    } catch (_) {
+      // The FutureBuilder renders the retry action.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => CommunityPage(
+    title: 'Alertes Info - Burundi',
+    refresh: refresh,
+    children: [
+      Wrap(
+        spacing: 6,
+        children: [
+          for (final label in [
+            'Toutes',
+            'À vérifier',
+            'Fausses',
+            'Confirmées',
+            'Prudence',
+          ])
+            FilterChip(
+              label: Text(label),
+              selected: selected == label,
+              onSelected: (_) => setState(() => selected = label),
+            ),
+        ],
+      ),
+      const SizedBox(height: 9),
+      FutureBuilder<List<Json>>(
+        future: alerts,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const LinearProgressIndicator();
+          }
+          if (snapshot.hasError) {
+            return Panel(
+              child: TextButton(
+                onPressed: refresh,
+                child: const Text('Alertes indisponibles · Réessayer'),
+              ),
+            );
+          }
+          final rows = (snapshot.data ?? [])
+              .where(
+                (row) => selected == 'Toutes' || selected == alertStatus(row),
+              )
+              .toList();
+          return column([
+            if (rows.isEmpty)
+              const Panel(child: Text('Aucune alerte disponible.')),
+            for (final row in rows)
+              Panel(
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => LiveAlert(client: widget.client, row: row),
+                  ),
+                ),
+                child: column([
+                  StatusTag(
+                    alertStatus(row),
+                    color: alertColor(row),
+                    icon: Icons.info_outline,
+                  ),
+                  const SizedBox(height: 10),
+                  heading(row['title'], 18),
+                  const SizedBox(height: 5),
+                  Text(
+                    row['explanation'],
+                    style: const TextStyle(color: muted, height: 1.4),
+                  ),
+                  if (row['fictional'] == true)
+                    const Text(
+                      'Exercice fictif',
+                      style: TextStyle(color: muted),
+                    ),
+                ]),
+              ),
+          ]);
+        },
+      ),
+    ],
+  );
+}
+
+String alertStatus(Json row) => switch (row['verification']) {
+  'confirmed' => 'Confirmées',
+  'false' => 'Fausses',
+  'caution' => 'Prudence',
+  _ => 'À vérifier',
+};
+
+Color alertColor(Json row) => switch (row['verification']) {
+  'confirmed' => const Color(0xff166534),
+  'false' => const Color(0xffb91c1c),
+  _ => const Color(0xff854d0e),
+};
+
+String? _length(String value, String field, int min, int max) {
+  final length = value.trim().length;
+  if (length < min) return '$field : au moins $min caractères.';
+  if (length > max) return '$field : $max caractères au maximum.';
+  return null;
+}
+
+/// Checks a new debate against the database's limits, so the participant
+/// learns what to fix instead of getting a generic failure.
+String? debateProblem(List<String> values) =>
+    _length(values[0], 'Titre', 5, 200) ??
+    _length(values[1], 'Description', 5, 1500) ??
+    _length(values[2], 'Catégorie', 1, 60);
+
+/// The choices of a new poll, one per line, without blank lines.
+List<String> pollChoices(String lines) => [
+  for (final line in lines.split('\n'))
+    if (line.trim().isNotEmpty) line.trim(),
+];
+
+String? pollProblem(List<String> values) {
+  final problem =
+      _length(values[0], 'Question', 5, 240) ??
+      _length(values[1], 'Catégorie', 1, 60);
+  if (problem != null) return problem;
+  final choices = pollChoices(values[2]);
+  if (choices.length < 2 || choices.length > 6) {
+    return 'Propose entre 2 et 6 choix, un par ligne.';
+  }
+  for (final choice in choices) {
+    if (choice.length > 120) return 'Chaque choix : 120 caractères au maximum.';
+  }
+  return null;
+}
+
+bool isRateLimited(Object error) =>
+    error is PostgrestException && error.message.contains('Rate limit');
 
 void message(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -476,6 +867,12 @@ Future<List<String>?> liveForm(
               child: TextField(
                 controller: controllers[i],
                 decoration: InputDecoration(labelText: label),
+                obscureText: label.toLowerCase().contains('mot de passe'),
+                keyboardType: label.startsWith('Code')
+                    ? TextInputType.number
+                    : label.contains('e-mail')
+                    ? TextInputType.emailAddress
+                    : null,
                 maxLines: label == 'Description' || label.startsWith('Choix')
                     ? 4
                     : 1,
@@ -525,18 +922,21 @@ class _LiveAlertState extends State<LiveAlert> {
   @override
   Widget build(BuildContext context) {
     final row = widget.row;
-    final state = switch (row['verification']) {
-      'confirmed' => 'Confirmée',
-      'false' => 'Fausse',
-      'caution' => 'Prudence',
-      _ => 'À vérifier',
-    };
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      shrinkWrap: true,
+    return CommunityPage(
+      title: 'Alerte',
       children: [
-        Text(row['title'], style: Theme.of(context).textTheme.titleLarge),
-        Text(row['fictional'] == true ? 'Exercice fictif · $state' : state),
+        Panel(
+          child: column([
+            StatusTag(
+              alertStatus(row),
+              color: alertColor(row),
+              icon: Icons.info_outline,
+            ),
+            const SizedBox(height: 10),
+            heading(row['title'], 22),
+            if (row['fictional'] == true) const Text('Exercice fictif'),
+          ]),
+        ),
         ListTile(
           title: const Text('Affirmation'),
           subtitle: Text(row['claim']),
@@ -620,7 +1020,7 @@ class _LiveDebateState extends State<LiveDebate> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Débat'),
+      title: heading('Débat', 22),
       actions: [
         IconButton(
           tooltip: 'Signaler',
@@ -653,7 +1053,7 @@ class _LiveDebateState extends State<LiveDebate> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text(widget.row['author_name']),
+                note(widget.row['author_name']),
                 Text(
                   widget.row['title'],
                   style: Theme.of(context).textTheme.titleLarge,
@@ -693,40 +1093,43 @@ class _LiveDebateState extends State<LiveDebate> {
                     return Column(
                       children: [
                         for (final item in (snapshot.data as List))
-                          ListTile(
-                            title: Text(item['author_name']),
-                            subtitle: Text(item['body']),
-                            trailing: PopupMenuButton<String>(
-                              tooltip: 'Actions sur le commentaire',
-                              onSelected: (action) async {
-                                if (action == 'report') {
-                                  await liveReport(
-                                    context,
-                                    widget.client,
-                                    'comment',
-                                    item['id'],
-                                  );
-                                } else if (await liveBlock(
+                          Panel(
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: heading(item['author_name'], 15),
+                              subtitle: Text(item['body']),
+                              trailing: PopupMenuButton<String>(
+                                tooltip: 'Actions sur le commentaire',
+                                onSelected: (action) async {
+                                  if (action == 'report') {
+                                    await liveReport(
                                       context,
                                       widget.client,
                                       'comment',
                                       item['id'],
-                                    ) &&
-                                    mounted) {
-                                  setState(() => replies = load());
-                                }
-                              },
-                              itemBuilder: (_) => [
-                                const PopupMenuItem(
-                                  value: 'report',
-                                  child: Text('Signaler'),
-                                ),
-                                if (item['blockable'] == true)
+                                    );
+                                  } else if (await liveBlock(
+                                        context,
+                                        widget.client,
+                                        'comment',
+                                        item['id'],
+                                      ) &&
+                                      mounted) {
+                                    setState(() => replies = load());
+                                  }
+                                },
+                                itemBuilder: (_) => [
                                   const PopupMenuItem(
-                                    value: 'block',
-                                    child: Text('Bloquer l’auteur'),
+                                    value: 'report',
+                                    child: Text('Signaler'),
                                   ),
-                              ],
+                                  if (item['blockable'] == true)
+                                    const PopupMenuItem(
+                                      value: 'block',
+                                      child: Text('Bloquer l’auteur'),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                       ],
@@ -881,10 +1284,6 @@ class _LivePollState extends State<LivePoll> {
 
   @override
   Widget build(BuildContext context) {
-    final total = options.fold(
-      0,
-      (sum, option) => sum + (option['votes'] as int),
-    );
     final closes = DateTime.tryParse(widget.row['closes_at'] as String? ?? '');
     final closed = closes != null && !closes.isAfter(DateTime.now());
     return Scaffold(
@@ -900,37 +1299,16 @@ class _LivePollState extends State<LivePoll> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         children: [
-          Text(
-            widget.row['question'],
-            style: Theme.of(context).textTheme.titleLarge,
+          livePollCard(
+            widget.row,
+            options: options,
+            voted: voted,
+            onVote: busy || voted != null || closed
+                ? null
+                : (index) => vote(options[index]),
           ),
-          Text(
-            closed
-                ? 'Clos'
-                : voted == null
-                ? 'Sélectionne une réponse pour voter.'
-                : 'Tu as voté.',
-          ),
-          for (final option in options)
-            Card(
-              child: ListTile(
-                title: Text(option['label']),
-                leading: Icon(
-                  voted == option['id']
-                      ? Icons.check_circle
-                      : Icons.radio_button_unchecked,
-                ),
-                trailing: Text(
-                  '${total == 0 ? 0 : (100 * (option['votes'] as int) / total).round()} %',
-                ),
-                onTap: busy || voted != null || closed
-                    ? null
-                    : () => vote(option),
-              ),
-            ),
-          Text('$total vote(s)'),
         ],
       ),
     );
@@ -974,17 +1352,12 @@ class _LiveBotState extends State<LiveBot> {
     if (!retry) input.clear();
     toBottom();
     try {
-      final response = await widget.client.functions
-          .invoke(
-            'truthbot',
-            body: {
-              'messages': truthBotHistory([
-                for (final turn in turns) {...turn, 'answer': turn['content']},
-              ]),
-            },
-          )
-          .timeout(const Duration(seconds: 27));
-      final reply = truthBotReply(response.data as Json);
+      final history = [
+        for (final turn in turns) {...turn, 'answer': turn['content']},
+      ];
+      final reply = truthBotOnlineEnabled
+          ? await askTruthBot(history)
+          : await askSupabaseTruthBot(history);
       if (mounted) {
         setState(
           () => turns.add({
@@ -997,17 +1370,18 @@ class _LiveBotState extends State<LiveBot> {
           }),
         );
       }
-    } on FunctionException catch (error) {
+    } catch (error) {
+      final status = switch (error) {
+        TruthBotRequestError(:final status) => status,
+        FunctionException(:final status) => status,
+        _ => null,
+      };
       if (mounted) {
         setState(
-          () => failure = error.status == 429
+          () => failure = status == 429
               ? 'Limite atteinte. Patiente une minute.'
               : 'TruthBot est temporairement indisponible.',
         );
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => failure = 'TruthBot est temporairement indisponible.');
       }
     } finally {
       if (mounted) {
@@ -1017,22 +1391,44 @@ class _LiveBotState extends State<LiveBot> {
     }
   }
 
+  Future<Json> askSupabaseTruthBot(List<Json> history) async {
+    final response = await widget.client.functions
+        .invoke('truthbot', body: {'messages': truthBotHistory(history)})
+        .timeout(const Duration(seconds: 27));
+    return truthBotReply(response.data as Json);
+  }
+
   @override
   Widget build(BuildContext context) => SafeArea(
     child: Column(
       children: [
-        const ListTile(
-          leading: Icon(Icons.smart_toy_outlined),
-          title: Text('Ton Assistant Anti-Désinformation'),
-          subtitle: Text(
-            'Réponses IA · Aucune recherche de preuves connectée.',
-          ),
+        const TruthBotBanner(
+          subtitle: 'Réponses IA · Aucune recherche de preuves connectée.',
         ),
         Expanded(
           child: ListView(
             controller: scroll,
             padding: const EdgeInsets.all(16),
             children: [
+              const TruthBotMessage(
+                text:
+                    'Bonjour ! Partage une affirmation ou demande comment vérifier un message.',
+              ),
+              if (turns.isEmpty)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final prompt in [
+                      'Comment vérifier une photo ?',
+                      'Comment repérer un SMS frauduleux ?',
+                    ])
+                      ActionChip(
+                        label: Text(prompt),
+                        onPressed: () => input.text = prompt,
+                      ),
+                  ],
+                ),
               for (final turn in turns)
                 TruthBotMessage(
                   text: turn['content'],
@@ -1079,110 +1475,140 @@ class _LiveBotState extends State<LiveBot> {
   );
 }
 
-class LiveProfile extends StatelessWidget {
+class LiveProfile extends StatefulWidget {
   const LiveProfile({super.key, required this.client, required this.onSignOut});
   final SupabaseClient client;
   final Future<void> Function() onSignOut;
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(16),
-    children: [
-      ListTile(
-        leading: const Icon(Icons.person_outline),
-        title: const Text('Compte en ligne'),
-        subtitle: Text(client.auth.currentUser?.email ?? ''),
-      ),
-      OutlinedButton(
-        onPressed: () async {
-          final fields = await liveForm(context, 'Modifier le profil', [
-            'Nom d’affichage',
-          ]);
-          if (fields == null || !context.mounted) return;
-          try {
-            await client
-                .from('profiles')
-                .upsert({
-                  'user_id': client.auth.currentUser!.id,
-                  'display_name': fields.single,
-                })
-                .timeout(const Duration(seconds: 12));
-            if (context.mounted) message(context, 'Profil enregistré.');
-          } on PostgrestException catch (error) {
-            if (context.mounted) {
-              message(
-                context,
-                error.code == '23514'
-                    ? 'Choisis un nom de 1 à 50 caractères, autre que « Anonyme » ou « Participant ».'
-                    : 'Profil indisponible.',
-              );
-            }
-          } catch (_) {
-            if (context.mounted) message(context, 'Profil indisponible.');
-          }
-        },
-        child: const Text('Modifier le nom'),
-      ),
-      ListTile(
-        leading: const Icon(Icons.block),
-        title: const Text('Comptes bloqués'),
-        onTap: () => Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => LiveBlocked(client: client)),
+  State<LiveProfile> createState() => _LiveProfileState();
+}
+
+class _LiveProfileState extends State<LiveProfile> {
+  SupabaseClient get client => widget.client;
+  Future<void> Function() get onSignOut => widget.onSignOut;
+  late Future<String?> displayName = loadName();
+
+  Future<String?> loadName() async {
+    final row = await client
+        .from('profiles')
+        .select('display_name')
+        .eq('user_id', client.auth.currentUser!.id)
+        .maybeSingle()
+        .timeout(const Duration(seconds: 12));
+    return row?['display_name'] as String?;
+  }
+
+  @override
+  Widget build(BuildContext context) => column([
+    FutureBuilder<String?>(
+      future: displayName,
+      builder: (context, snapshot) => Panel(
+        child: ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const IconTile(Icons.person_outline, size: 53),
+          title: heading(snapshot.data ?? 'Compte en ligne', 19),
+          subtitle: Text(client.auth.currentUser?.email ?? ''),
         ),
       ),
-      ListTile(
-        leading: const Icon(Icons.fact_check_outlined),
-        title: const Text('Espace de révision'),
-        onTap: () => Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => LiveReview(client: client)),
-        ),
-      ),
-      OutlinedButton(
-        onPressed: () async {
-          try {
-            await onSignOut().timeout(const Duration(seconds: 12));
-          } catch (_) {
-            if (context.mounted) {
-              message(context, 'Déconnexion indisponible. Réessaie.');
-            }
+    ),
+    OutlinedButton(
+      onPressed: () async {
+        final current = await displayName.catchError((Object _) => null);
+        if (!context.mounted) return;
+        final fields = await liveForm(
+          context,
+          'Modifier le profil',
+          ['Nom d’affichage'],
+          initial: [?current],
+        );
+        if (fields == null || !context.mounted) return;
+        try {
+          await client
+              .from('profiles')
+              .upsert({
+                'user_id': client.auth.currentUser!.id,
+                'display_name': fields.single,
+              })
+              .timeout(const Duration(seconds: 12));
+          if (!context.mounted) return;
+          message(context, 'Profil enregistré.');
+          setState(() => displayName = loadName());
+        } on PostgrestException catch (error) {
+          if (context.mounted) {
+            message(
+              context,
+              error.code == '23514'
+                  ? 'Choisis un nom de 1 à 50 caractères, autre que « Anonyme » ou « Participant ».'
+                  : 'Profil indisponible.',
+            );
           }
-        },
-        child: const Text('Se déconnecter'),
+        } catch (_) {
+          if (context.mounted) message(context, 'Profil indisponible.');
+        }
+      },
+      child: const Text('Modifier le nom'),
+    ),
+    section('Paramètres'),
+    ListTile(
+      leading: const Icon(Icons.block),
+      title: const Text('Comptes bloqués'),
+      onTap: () => Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => LiveBlocked(client: client)),
       ),
-      TextButton(
-        onPressed: () async {
-          final fields = await liveForm(
-            context,
-            'Supprimer définitivement ton compte ?',
-            ['Saisis SUPPRIMER pour confirmer'],
-          );
-          if (fields?.single != 'SUPPRIMER' || !context.mounted) return;
-          try {
-            await client.functions
-                .invoke(
-                  'delete-account',
-                  headers: {'x-truthspeaks-confirmation': 'delete-my-account'},
-                )
-                .timeout(const Duration(seconds: 15));
-            await onSignOut();
-          } on FunctionException catch (error) {
-            if (context.mounted) {
-              message(
-                context,
-                error.status == 403
-                    ? 'Par sécurité, déconnecte-toi, reconnecte-toi, puis réessaie dans les cinq minutes.'
-                    : 'Suppression indisponible.',
-              );
-            }
-          } catch (_) {
-            if (context.mounted) {
-              message(context, 'La suppression n’a pas pu être confirmée.');
-            }
+    ),
+    ListTile(
+      leading: const Icon(Icons.fact_check_outlined),
+      title: const Text('Espace de révision'),
+      onTap: () => Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => LiveReview(client: client)),
+      ),
+    ),
+    OutlinedButton(
+      onPressed: () async {
+        try {
+          await onSignOut().timeout(const Duration(seconds: 12));
+        } catch (_) {
+          if (context.mounted) {
+            message(context, 'Déconnexion indisponible. Réessaie.');
           }
-        },
-        child: const Text('Supprimer mon compte'),
-      ),
-    ],
-  );
+        }
+      },
+      child: const Text('Se déconnecter'),
+    ),
+    TextButton(
+      onPressed: () async {
+        final fields = await liveForm(
+          context,
+          'Supprimer définitivement ton compte ?',
+          ['Saisis SUPPRIMER pour confirmer'],
+        );
+        if (fields?.single != 'SUPPRIMER' || !context.mounted) return;
+        try {
+          await client.functions
+              .invoke(
+                'delete-account',
+                headers: {'x-truthspeaks-confirmation': 'delete-my-account'},
+              )
+              .timeout(const Duration(seconds: 15));
+          await onSignOut();
+        } on FunctionException catch (error) {
+          if (context.mounted) {
+            message(
+              context,
+              error.status == 403
+                  ? 'Par sécurité, déconnecte-toi, reconnecte-toi, puis réessaie dans les cinq minutes.'
+                  : 'Suppression indisponible.',
+            );
+          }
+        } catch (_) {
+          if (context.mounted) {
+            message(context, 'La suppression n’a pas pu être confirmée.');
+          }
+        }
+      },
+      child: const Text('Supprimer mon compte'),
+    ),
+  ]);
 }
 
 class LiveReview extends StatefulWidget {

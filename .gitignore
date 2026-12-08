@@ -53,3 +53,6 @@ app.*.map.json
 
 # Node tooling
 node_modules/
+
+# Supabase CLI state
+supabase/.temp/

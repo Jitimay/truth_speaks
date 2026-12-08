@@ -9,6 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'community_ui.dart';
 import 'demo.dart';
 import 'design.dart';
 import 'l10n/app_localizations.dart';
@@ -293,145 +294,13 @@ class Tabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     body: shell,
-    bottomNavigationBar: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: line)),
-      ),
-      child: NavigationBar(
-        selectedIndex: shell.currentIndex,
-        onDestinationSelected: (index) =>
-            shell.goBranch(index, initialLocation: index == shell.currentIndex),
-        destinations: [
-          NavigationIcon.home.destination(context.strings.home),
-          NavigationIcon.debates.destination(context.strings.debates),
-          NavigationIcon.polls.destination(context.strings.polls),
-          NavigationIcon.bot.destination(context.strings.bot),
-          NavigationIcon.profile.destination(context.strings.profile),
-        ],
-      ),
+    bottomNavigationBar: TruthNavigation(
+      index: shell.currentIndex,
+      onSelected: (index) =>
+          shell.goBranch(index, initialLocation: index == shell.currentIndex),
     ),
   );
 }
-
-class Page extends StatelessWidget {
-  const Page({
-    super.key,
-    required this.title,
-    required this.children,
-    this.actions,
-    this.fab,
-    this.brand = false,
-    this.refresh,
-  });
-  final String title;
-  final List<Widget> children;
-  final List<Widget>? actions;
-  final Widget? fab;
-  final bool brand;
-  final Future<void> Function()? refresh;
-  @override
-  Widget build(BuildContext context) {
-    final list = ListView(
-      key: PageStorageKey(title),
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(18, 10, 18, fab == null ? 24 : 88),
-      children: children,
-    );
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: brand ? 73 : 64,
-        titleSpacing: brand ? 18 : null,
-        title: brand
-            ? Row(
-                children: [
-                  const BrandLogo(size: 39),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        heading(title, 23),
-                        Text(
-                          context.strings.slogan,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xff526074),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              )
-            : heading(title, 22),
-        actions: actions,
-      ),
-      body: SafeArea(
-        top: false,
-        child: refresh == null
-            ? list
-            : RefreshIndicator(onRefresh: refresh!, child: list),
-      ),
-      floatingActionButton: fab,
-    );
-  }
-}
-
-Widget heading(String label, [double size = 20]) => Text(
-  label,
-  style: TextStyle(
-    fontSize: size,
-    fontWeight: FontWeight.w800,
-    color: ink,
-    height: 1.2,
-    letterSpacing: -.35,
-  ),
-);
-Widget note(String label, {Color color = blue}) => Text(
-  label,
-  style: TextStyle(color: color, fontWeight: FontWeight.w600),
-);
-Widget section(String label) => Padding(
-  padding: const EdgeInsets.only(top: 21, bottom: 11),
-  child: heading(label),
-);
-
-class Panel extends StatelessWidget {
-  const Panel({
-    super.key,
-    required this.child,
-    this.onTap,
-    this.color = Colors.white,
-    this.border = line,
-  });
-  final Widget child;
-  final VoidCallback? onTap;
-  final Color color;
-  final Color border;
-  @override
-  Widget build(BuildContext context) {
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(18),
-      side: BorderSide(color: border),
-    );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: color,
-        shape: shape,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(padding: const EdgeInsets.all(15), child: child),
-        ),
-      ),
-    );
-  }
-}
-
-Widget column(List<Widget> children) =>
-    Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
 
 class Home extends StatelessWidget {
   const Home({super.key});
@@ -441,7 +310,7 @@ class Home extends StatelessWidget {
     final unread =
         data['notifications'] == true &&
         (data['read'] as List).length < notificationItems.length;
-    return Page(
+    return CommunityPage(
       title: 'TruthSpeaks',
       brand: true,
       refresh: () async {
@@ -464,7 +333,7 @@ class Home extends StatelessWidget {
       ],
       children: [
         DemoLabel(context.strings.demo),
-        const HomeAlert(),
+        HomeAlert(onTap: () => context.go('/alertes')),
         section('Ton Impact'),
         Row(
           children: [
@@ -530,129 +399,6 @@ class Home extends StatelessWidget {
   }
 }
 
-class HomeAlert extends StatelessWidget {
-  const HomeAlert({super.key});
-
-  @override
-  Widget build(BuildContext context) => Material(
-    borderRadius: BorderRadius.circular(22),
-    clipBehavior: Clip.antiAlias,
-    color: navy,
-    child: Ink(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [navy, Color(0xff1b398b)],
-        ),
-      ),
-      child: InkWell(
-        onTap: () => context.go('/alertes'),
-        child: Stack(
-          children: [
-            const Positioned(right: -27, top: -3, child: VerificationArtwork()),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 17, 18, 17),
-              child: column([
-                const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.circle, size: 7, color: accent),
-                    SizedBox(width: 7),
-                    Text(
-                      'VÉRIFICATION',
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.25,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 9),
-                const FractionallySizedBox(
-                  widthFactor: .76,
-                  child: Text(
-                    'Alertes Info - Burundi',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 25,
-                      height: 1.08,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -.55,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const FractionallySizedBox(
-                  widthFactor: .76,
-                  child: Text(
-                    'Examine une affirmation et ses sources.',
-                    style: TextStyle(
-                      color: Color(0xffe0e9ff),
-                      fontSize: 13,
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 13),
-                const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'Consulter les alertes',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                      ),
-                    ),
-                    SizedBox(width: 8),
-                    Icon(Icons.arrow_forward, color: accent, size: 17),
-                  ],
-                ),
-              ]),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-Widget stat(IconData icon, Color color, String value, String label) => Panel(
-  child: column([
-    IconTile(icon, color: color, size: 35),
-    const SizedBox(height: 8),
-    heading(value, 28),
-    const SizedBox(height: 3),
-    Text(
-      label,
-      style: const TextStyle(
-        color: muted,
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-      ),
-    ),
-  ]),
-);
-
-class BrandLogo extends StatelessWidget {
-  const BrandLogo({super.key, required this.size});
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(size * .22),
-    child: Image.asset(
-      'assets/truthspeaks_logo.png',
-      width: size,
-      height: size,
-    ),
-  );
-}
-
 Color statusColor(String status) => switch (status) {
   'Fausses' => const Color(0xffb91c1c),
   'Confirmées' => const Color(0xff166534),
@@ -675,7 +421,7 @@ class _AlertsPageState extends State<AlertsPage> {
     'Prudence',
   ];
   @override
-  Widget build(BuildContext context) => Page(
+  Widget build(BuildContext context) => CommunityPage(
     title: 'Alertes Info - Burundi',
     actions: [
       PopupMenuButton<String>(
@@ -736,10 +482,10 @@ class AlertDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (index < 0 || index >= alerts.length) {
-      return const Page(title: 'Alerte introuvable', children: []);
+      return const CommunityPage(title: 'Alerte introuvable', children: []);
     }
     final alert = alerts[index];
-    return Page(
+    return CommunityPage(
       title: 'Détail de l’alerte',
       children: [
         note('Exercice fictif'),
@@ -924,7 +670,7 @@ class _DebatesState extends State<Debates> {
         ),
       );
     }
-    return Page(
+    return CommunityPage(
       title: 'Débats',
       fab: FloatingActionButton.extended(
         heroTag: 'debate',
@@ -980,32 +726,14 @@ class _DebatesState extends State<Debates> {
 class DebateTile extends StatelessWidget {
   const DebateTile({super.key, required this.row});
   final Record row;
+
   @override
-  Widget build(BuildContext context) => Panel(
+  Widget build(BuildContext context) => DiscussionCard(
+    title: row['title'],
+    category: row['category'],
+    byline:
+        '${(row['comments'] as List).where((item) => item['hidden'] != true).length} commentaire(s) · ${row['author']}',
     onTap: () => context.go('/debats/${row['id']}'),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const IconTile(Icons.forum_outlined),
-        const SizedBox(width: 12),
-        Expanded(
-          child: column([
-            note(row['category']),
-            const SizedBox(height: 5),
-            heading(row['title'], 16),
-            const SizedBox(height: 7),
-            Text(
-              '${(row['comments'] as List).where((item) => item['hidden'] != true).length} commentaire(s) · ${row['author']}',
-              style: const TextStyle(color: muted, fontSize: 12),
-            ),
-          ]),
-        ),
-        const Padding(
-          padding: EdgeInsets.only(top: 12, left: 5),
-          child: Icon(Icons.chevron_right, color: muted, size: 19),
-        ),
-      ],
-    ),
   );
 }
 
@@ -1123,7 +851,7 @@ class _DebateDetailState extends State<DebateDetail> {
     if (row == null ||
         row['hidden'] == true ||
         (snapshot['blocked'] as List).contains(row['author'])) {
-      return const Page(title: 'Débat indisponible', children: []);
+      return const CommunityPage(title: 'Débat indisponible', children: []);
     }
     final comments = (row['comments'] as List)
         .cast<Record>()
@@ -1375,7 +1103,7 @@ class Polls extends StatelessWidget {
   Widget build(BuildContext context) {
     context.snapshot;
     final polls = context.demo.rows('polls').where(pollAvailable).toList();
-    return Page(
+    return CommunityPage(
       title: 'Sondages',
       fab: FloatingActionButton.extended(
         heroTag: 'poll',
@@ -1461,109 +1189,26 @@ class PollCard extends StatelessWidget {
   final bool detail;
   @override
   Widget build(BuildContext context) {
-    final counts = (row['counts'] as List).cast<int>();
-    final total = counts.fold(0, (sum, count) => sum + count);
     final closed = DemoCubit.closed(row);
-    return Panel(
-      child: column([
-        Wrap(
-          spacing: 9,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const IconTile(Icons.bar_chart_rounded, size: 34),
-            note(row['category']),
-            StatusTag(
-              closed ? 'Clos' : 'Actif',
-              color: closed ? muted : const Color(0xff087443),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        heading(row['title'], 18),
-        const SizedBox(height: 12),
-        for (final (index, choice) in (row['choices'] as List).indexed)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 7),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final ratio = total == 0 ? 0.0 : counts[index] / total;
-                final canVote = detail && !closed && row['vote'] == null;
-                return Material(
-                  color: surface,
-                  borderRadius: BorderRadius.circular(8),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: canVote
-                        ? () {
-                            if (!context.demo.vote(row['id'], index)) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Ce vote n’est plus disponible.',
-                                  ),
-                                ),
-                              );
-                            }
-                          }
-                        : null,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Container(
-                              width: constraints.maxWidth * ratio,
-                              color: const Color(0xffd8e5ff),
-                            ),
-                          ),
-                        ),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            child: Row(
-                              children: [
-                                if (row['vote'] == index)
-                                  const Padding(
-                                    padding: EdgeInsets.only(right: 7),
-                                    child: Icon(
-                                      Icons.check_circle,
-                                      color: blue,
-                                      size: 18,
-                                    ),
-                                  ),
-                                Expanded(child: Text(choice)),
-                                Text(
-                                  '${(ratio * 100).round()} %',
-                                  style: const TextStyle(
-                                    color: navy,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+    return PollResultsCard(
+      title: row['title'],
+      category: row['category'],
+      choices: (row['choices'] as List).cast<String>(),
+      counts: (row['counts'] as List).cast<int>(),
+      closed: closed,
+      selected: row['vote'],
+      onOpen: detail ? null : () => context.go('/sondages/${row['id']}'),
+      onVote: detail && !closed && row['vote'] == null
+          ? (index) {
+              if (!context.demo.vote(row['id'], index)) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Ce vote n’est plus disponible.'),
                   ),
                 );
-              },
-            ),
-          ),
-        Text('$total vote(s)${row['vote'] != null ? ' · Tu as voté' : ''}'),
-        if (!detail)
-          TextButton(
-            onPressed: () => context.go('/sondages/${row['id']}'),
-            child: const Text('Ouvrir le sondage'),
-          ),
-        if (detail && !closed && row['vote'] == null)
-          const Text('Sélectionne une réponse pour voter.'),
-      ]),
+              }
+            }
+          : null,
     );
   }
 }
@@ -1576,9 +1221,9 @@ class PollDetail extends StatelessWidget {
     context.snapshot;
     final row = context.demo.find('polls', id);
     if (row == null || !pollAvailable(row)) {
-      return const Page(title: 'Sondage indisponible', children: []);
+      return const CommunityPage(title: 'Sondage indisponible', children: []);
     }
-    return Page(
+    return CommunityPage(
       title: 'Sondage',
       children: [
         PollCard(row: row, detail: true),
@@ -1742,27 +1387,10 @@ class _ChatState extends State<Chat> {
         top: false,
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Panel(
-                color: const Color(0xffe7f0ff),
-                child: Row(
-                  children: [
-                    const IconTile(Icons.smart_toy_outlined),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: column([
-                        heading('Ton Assistant Anti-Désinformation', 16),
-                        note(
-                          truthBotOnlineEnabled
-                              ? 'Groq · Messages envoyés en ligne'
-                              : 'Démo · Réponses simulées',
-                        ),
-                      ]),
-                    ),
-                  ],
-                ),
-              ),
+            TruthBotBanner(
+              subtitle: truthBotOnlineEnabled
+                  ? 'Groq · Messages envoyés en ligne'
+                  : 'Démo · Réponses simulées',
             ),
             Expanded(
               child: ListView(
@@ -1862,7 +1490,7 @@ class Challenge extends StatelessWidget {
   Widget build(BuildContext context) {
     final data = context.snapshot;
     final complete = data['completed'] == true;
-    return Page(
+    return CommunityPage(
       title: 'Défi TruthBot',
       children: [
         note('Exercice fictif · Compte système'),
@@ -1945,7 +1573,7 @@ class Notifications extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.snapshot;
-    return Page(
+    return CommunityPage(
       title: 'Notifications',
       actions: [
         IconButton(
@@ -2013,7 +1641,7 @@ class Profile extends StatelessWidget {
                       .length,
             ) +
         demo.rows('polls').where((row) => row['id'] != 'sources').length;
-    return Page(
+    return CommunityPage(
       title: 'Profil',
       children: [
         DemoLabel(context.strings.demo),
@@ -2145,7 +1773,7 @@ class Review extends StatelessWidget {
   Widget build(BuildContext context) {
     final data = context.snapshot;
     final reports = (data['reports'] as List).cast<Record>().reversed;
-    return Page(
+    return CommunityPage(
       title: 'Révision locale',
       children: [
         note('Démo · Les décisions restent sur cet appareil.'),
