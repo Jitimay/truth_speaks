@@ -110,6 +110,51 @@ class SessionPersistence {
   Future<void> dispose() => _subscription.cancel();
 }
 
+/// Resets a forgotten password with the 6-digit code from Supabase's
+/// recovery email, so no deep link back into the app is needed.
+///
+/// The project's "Reset Password" email template must show `{{ .Token }}`.
+class PasswordRecovery {
+  const PasswordRecovery(this.auth);
+  final GoTrueClient auth;
+
+  static const timeout = Duration(seconds: 15);
+  static final _code = RegExp(r'^\d{6}$');
+
+  static bool validCode(String code) => _code.hasMatch(code.trim());
+  static bool validPassword(String password) => password.length >= 8;
+
+  /// Sends the recovery email. Supabase answers the same way whether or not
+  /// the address has an account, so this reveals nothing about who is
+  /// registered.
+  Future<void> sendCode(String email) =>
+      auth.resetPasswordForEmail(email.trim()).timeout(timeout);
+
+  /// Signs in with the code, then sets the new password on that session.
+  Future<void> reset({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    if (!validCode(code)) {
+      throw const AuthException('The recovery code has six digits.');
+    }
+    if (!validPassword(newPassword)) {
+      throw const AuthException('The password is too short.');
+    }
+    await auth
+        .verifyOTP(
+          type: OtpType.recovery,
+          email: email.trim(),
+          token: code.trim(),
+        )
+        .timeout(timeout);
+    await auth
+        .updateUser(UserAttributes(password: newPassword))
+        .timeout(timeout);
+  }
+}
+
 /// Signs in to Supabase with a Google account chosen on the device.
 ///
 /// The ID token carries the SHA-256 of a random nonce; Supabase verifies it

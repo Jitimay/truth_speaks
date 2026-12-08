@@ -46,7 +46,7 @@ flutter run \
   --dart-define=SUPABASE_PUBLISHABLE_KEY=your-public-key
 ```
 
-With those values set, the welcome screen offers **Se connecter en ligne**. The Android and iOS preview supports email/password and Google sign-up and sign-in, sign-out, account deletion, published alerts and sources, debates and comments, likes, reports, poll creation and voting, profile name editing, a role-gated review queue, and the server-backed TruthBot chat. The session is kept in the iOS Keychain or Android encrypted storage, so participants stay signed in across restarts; signing out or deleting the account removes it. Online TruthBot chat is held in memory. The browser build is for the offline demo. Deploy the [account deletion function](supabase/functions/delete-account/index.ts) if you enable this preview. It derives the deletion target from the authenticated session and requires a sign-in within five minutes. The service-role secret belongs only in the Edge Function runtime.
+With those values set, the welcome screen offers **Se connecter en ligne**. The Android and iOS preview supports email/password and Google sign-up and sign-in, password reset with an emailed 6-digit code, sign-out, account deletion, published alerts and sources, debates and comments, likes, reports, poll creation and voting, profile name editing, a role-gated review queue, and the server-backed TruthBot chat. The session is kept in the iOS Keychain or Android encrypted storage, so participants stay signed in across restarts; signing out or deleting the account removes it. Online TruthBot chat is held in memory. The browser build is for the offline demo. Deploy the [account deletion function](supabase/functions/delete-account/index.ts) if you enable this preview. It derives the deletion target from the authenticated session and requires a sign-in within five minutes. The service-role secret belongs only in the Edge Function runtime.
 
 New online contributions remain pending for human review. An authorized database operator can assign reviewer roles via `public.team_roles`. Authenticated reviewers can call `pending_reviews` and `review_content` with their user JWT. Verifiers can call `publish_alert` with evidence and a rationale. Publication and reviewer decisions are audited. Apply the SQL privacy checks on a disposable database using a database owner connection.
 
@@ -93,6 +93,13 @@ node --test supabase/functions/_shared/truthbot.test.ts   # Node 23.6+ or: deno 
 
 The SQL harness in [tools/sql-tests](tools/sql-tests) applies the migrations to an in-memory PostgreSQL with a minimal Supabase Auth stand-in, including Supabase’s default grants, then runs every file in [supabase/tests](supabase/tests). [CI](.github/workflows/ci.yml) runs all of the above and type-checks the Edge Functions with Deno.
 
+## Password reset
+
+**Mot de passe oublié ?** sends Supabase's recovery email, then asks for the 6-digit code and a new password in the app, so no deep link is needed. The default Supabase email contains only a link, so the code flow needs two settings:
+
+1. **Authentication → Emails → SMTP Settings:** configure custom SMTP. Supabase's built-in mailer only delivers to your own team's addresses and sends a few emails per hour, so production needs this anyway.
+2. **Authentication → Emails → Reset password:** add the code to the body, for example `<p>Ton code : <strong>{{ .Token }}</strong></p>`.
+
 ## Android release signing
 
 Create an upload keystore once and keep it and its passwords outside the repository:
@@ -121,18 +128,34 @@ These steps need your accounts and cannot be done from the repository:
 - [ ] Google: publish the OAuth consent screen, create the web, Android and iOS clients, and register the SHA-1 of the debug, upload and Play App Signing keys (see [Sign in with Google](#sign-in-with-google)).
 - [ ] Groq: set a monthly spend limit on the project whose key TruthBot uses.
 - [ ] Vercel (if you ship `TRUTHBOT_URL`): add a Firewall rate limit on `/api/truthbot`, and set `GROQ_API_KEY` and `TRUTHBOT_SIGNING_KEY`. The endpoint is public by design; anyone can extract its URL from the app.
-- [ ] Supabase: enable the Google provider with both client IDs and the web secret, apply all migrations, set the Edge Function secrets, deploy `truthbot` and `delete-account`, enable email confirmation, configure custom SMTP and Auth rate limits, and assign reviewer roles in `public.team_roles`.
-- [ ] Run the end-to-end path once against the production project: sign up with email and with Google, restart the app to confirm the session is kept, post, review, vote, block, TruthBot, delete account.
+- [ ] Supabase: use a project dedicated to TruthSpeaks (its Auth users are TruthSpeaks accounts), enable the Google provider with both client IDs and the web secret, apply all migrations, set the Edge Function secrets, deploy `truthbot` and `delete-account`, enable email confirmation, configure custom SMTP, add `{{ .Token }}` to the reset-password email (see [Password reset](#password-reset)), set Auth rate limits, and assign reviewer roles in `public.team_roles`.
+- [ ] Run the end-to-end path once against the production project: sign up with email and with Google, reset a password, restart the app to confirm the session is kept, post, review, vote, block, TruthBot, delete account.
 - [ ] Publish a privacy policy that covers the TruthBot data sent to Groq, then fill in the store data-safety forms.
 
 ## Verification and remaining work
 
-- The debug APK built and launched on a Pixel 9 emulator with Wi-Fi and mobile data disabled. The smoke test opened all five tabs, inspected a fictional alert and voted in a poll.
-- Flutter static analysis and eleven Flutter tests pass, including session restore, refresh failure and sign-out for persisted online sessions. The tests exercise the five tabs, fictional alert filtering and detail, polls and duplicate-vote handling, local persistence, TruthBot uncertainty, anonymous comments, likes, reporting, the local review queue and signed TruthBot history.
-- The SQL migrations, seed and privacy tests passed in PGlite with a minimal Supabase Auth schema and simulated JWT claims. The tests cover cross-user reads, reviewer permissions, anonymity, blocking and closed, duplicate and cross-poll votes.
-- Seven TruthBot unit tests cover request limits, signed and forged history, link removal and provider failures. The shared module and the Vercel function type-check with TypeScript; CI type-checks the Edge Functions with Deno.
-- The online preview still needs an end-to-end test against a Supabase project and Groq. The mobile UI has no online alert editor, automated moderation, appeals, account data export, password reset, realtime subscriptions, durable online chat, or full live notifications and challenges. Kirundi and English translations have yet to be implemented and reviewed.
-- The local reviewer queue can resolve reports about demo debates, comments and polls. The fictional alert catalogue is bundled with the app.
+- **End-to-end on 8 December 2026**, on a Pixel 9 emulator with a release build that calls the Supabase project (no `TRUTHBOT_URL`), signed in with Google:
+  - The session survived a force-stop and restart.
+  - Sign-out and Google sign-in worked again.
+  - A debate and a poll went through the reviewer space and were published with a reason. A like, a comment and a poll vote were saved.
+  - The display name was edited and reloaded.
+  - TruthBot answered through the `truthbot` Edge Function: in French, marked as unverified, with steps the user can carry out.
+- The deployed `truthbot` and `delete-account` functions reject calls without a user token (`401 unauthorized` and `400 confirmation_required`). Account deletion was not run end to end. Test it with a throwaway account, not a reviewer account.
+- Flutter static analysis passes. 18 Flutter tests pass, covering:
+  - session restore, refresh failure and sign-out;
+  - password recovery;
+  - debate and poll validation;
+  - the five tabs, alerts, polls and duplicate votes;
+  - local persistence, TruthBot uncertainty, comments, likes, reporting, the local review queue and signed TruthBot history.
+- The SQL migrations, seed and privacy tests passed in PGlite with a minimal Supabase Auth schema and simulated JWT claims.
+- The TruthBot unit tests cover request limits, signed and forged history, link removal and provider failures. They pass with `node --test supabase/functions/_shared/truthbot.test.ts`; rerun them after changing the prompt.
+- **Not yet built:**
+  - an online alert editor;
+  - automated moderation and appeals;
+  - account data export;
+  - realtime subscriptions and durable online chat;
+  - Kirundi and English translations.
+- The password-reset email shows a code only after custom SMTP is configured and the template contains `{{ .Token }}`; see [Password reset](#password-reset).
 
 ## Test Groq on the Android emulator
 
