@@ -40,6 +40,12 @@ List<Record> truthBotHistory(Iterable<Record> messages) => [
           (message['answer'] as String).runes.take(360),
         ),
       }
+    else if (message case {
+      'role': 'assistant',
+      'turn_context': final String context,
+      'context_signature': final String signature,
+    })
+      {'role': 'assistant', 'content': context, 'signature': signature}
     else if (message['role'] == 'assistant' && message['signature'] is String)
       {
         'role': 'assistant',
@@ -74,11 +80,15 @@ Record truthBotReply(Record data) {
   return {
     'role': 'assistant',
     'answer': answer,
-    'state': 'Affirmation non vérifiée',
     'steps': steps.whereType<String>().toList(),
     'sources': <String>[],
     if (data['turn_signature'] case final String signature)
       'signature': signature,
+    if (data['turn_context'] is String &&
+        data['context_signature'] is String) ...{
+      'turn_context': data['turn_context'],
+      'context_signature': data['context_signature'],
+    },
     if (data['safety_note'] case final String note) 'safety_note': note,
   };
 }

@@ -38,7 +38,7 @@ void main() {
 
   test('simulated answers adapt their steps and never invent sources', () {
     final photo = simulatedAnswer('Comment vérifier cette photo ?');
-    expect(photo['state'], 'Affirmation non vérifiée');
+    expect(photo.containsKey('state'), isFalse);
     expect(photo['sources'], isEmpty);
     expect(photo['steps'], isNot(simulatedAnswer('Un message')['steps']));
   });

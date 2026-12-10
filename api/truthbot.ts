@@ -21,6 +21,9 @@ export default {
     if (request.method === "GET") return result(200, { service: "TruthBot", configured });
     if (!configured) return result(503, { error: "service_unconfigured" });
 
+    const history = await readHistory(request, signingKey!);
+    if (history instanceof Response) return history;
+
     const now = Date.now();
     const currentMinute = Math.floor(now / 60_000);
     const currentDay = Math.floor(now / 86_400_000);
@@ -38,9 +41,6 @@ export default {
     if (requests >= 30 || clientRequests >= 6 || dailyRequests >= dailyLimit()) {
       return result(429, { error: "rate_limited" });
     }
-
-    const history = await readHistory(request, signingKey!);
-    if (history instanceof Response) return history;
 
     requests++;
     dailyRequests++;

@@ -83,7 +83,12 @@ class _TruthSpeaksState extends State<TruthSpeaks> {
     routes: [
       GoRoute(path: '/bienvenue', builder: (_, _) => const Welcome()),
       if (liveConfigured)
-        GoRoute(path: '/en-ligne', builder: (_, _) => const LivePage()),
+        GoRoute(
+          path: '/en-ligne',
+          builder: (_, state) => LivePage(
+            startWithGoogle: state.uri.queryParameters['connexion'] == 'google',
+          ),
+        ),
       StatefulShellRoute.indexedStack(
         builder: (_, _, shell) => Tabs(shell: shell),
         branches: [
@@ -269,7 +274,8 @@ class Welcome extends StatelessWidget {
                       style: TextButton.styleFrom(
                         foregroundColor: Colors.white,
                       ),
-                      onPressed: () => context.push('/en-ligne'),
+                      onPressed: () =>
+                          context.push('/en-ligne?connexion=google'),
                       child: const Text('Se connecter en ligne'),
                     ),
                   const SizedBox(height: 16),
@@ -1405,7 +1411,6 @@ class _ChatState extends State<Chat> {
                     TruthBotMessage(
                       text: message['answer'],
                       fromUser: message['role'] == 'user',
-                      status: message['state'],
                       steps: (message['steps'] as List? ?? const [])
                           .whereType<String>()
                           .toList(),

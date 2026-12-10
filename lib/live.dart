@@ -8,13 +8,7 @@ import 'package:supabase/supabase.dart';
 import 'community_ui.dart';
 import 'design.dart';
 import 'live_auth.dart';
-import 'truthbot_client.dart'
-    show
-        askTruthBot,
-        truthBotOnlineEnabled,
-        truthBotHistory,
-        truthBotReply,
-        TruthBotRequestError;
+import 'truthbot_client.dart' show truthBotHistory, truthBotReply;
 import 'truthbot_message.dart';
 
 const liveUrl = String.fromEnvironment('SUPABASE_URL');
@@ -25,8 +19,13 @@ bool get liveConfigured =>
 typedef Json = Map<String, dynamic>;
 
 class LivePage extends StatefulWidget {
-  const LivePage({super.key, this.sessionStore = const SecureSessionStore()});
+  const LivePage({
+    super.key,
+    this.sessionStore = const SecureSessionStore(),
+    this.startWithGoogle = false,
+  });
   final SessionStore sessionStore;
+  final bool startWithGoogle;
   @override
   State<LivePage> createState() => _LivePageState();
 }
@@ -53,7 +52,15 @@ class _LivePageState extends State<LivePage> {
     authChanges = client.auth.onAuthStateChange.listen((_) {
       if (mounted) setState(() {});
     }, onError: (Object _) {});
-    unawaited(restore());
+    if (widget.startWithGoogle && googleSignInConfigured) {
+      // An explicit sign-in must show the chooser even if a session is saved.
+      restoring = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(signInWithGoogle());
+      });
+    } else {
+      unawaited(restore());
+    }
   }
 
   @override
@@ -302,7 +309,7 @@ class _LivePageState extends State<LivePage> {
         const SizedBox(height: 12),
         FilledButton(
           onPressed: busy ? null : () => authenticate(),
-          child: const Text('Se connecter'),
+          child: const Text('Se connecter par e-mail'),
         ),
         OutlinedButton(
           onPressed: busy ? null : () => authenticate(signUp: true),
@@ -334,6 +341,7 @@ class _LiveCommunityState extends State<LiveCommunity> {
   int index = 0;
   Future<List<Json>>? feed;
   late Future<List<Json>> homeDebates = loadPreview(1);
+  late Future<List<Json>> homeBulletin = loadPreview(3);
   late Future<List<Json>> homePolls = loadPreview(2);
   final search = TextEditingController();
 
@@ -357,6 +365,12 @@ class _LiveCommunityState extends State<LiveCommunity> {
             .limit(30),
       1 => client.rpc('debate_feed', params: {'page_size': 30}),
       2 => client.rpc('poll_feed', params: {'page_size': 30}),
+      3 =>
+        client
+            .from('daily_bulletins')
+            .select('edition,title,summary,sources,debate_id')
+            .order('edition', ascending: false)
+            .limit(1),
       _ => throw ArgumentError.value(tab),
     };
     final result = await request.timeout(const Duration(seconds: 15));
@@ -382,11 +396,12 @@ class _LiveCommunityState extends State<LiveCommunity> {
 
   Future<void> refreshHome() async {
     setState(() {
+      homeBulletin = load(3);
       homeDebates = load(1);
       homePolls = load(2);
     });
     try {
-      await Future.wait([homeDebates, homePolls]);
+      await Future.wait([homeBulletin, homeDebates, homePolls]);
     } catch (_) {
       // Each preview renders its own error and retry action.
     }
@@ -469,7 +484,7 @@ class _LiveCommunityState extends State<LiveCommunity> {
             .timeout(const Duration(seconds: 12));
       }
       if (!mounted) return;
-      message(context, 'Contribution envoyée en révision.');
+      message(context, 'Contribution publiée.');
       if (previous == index) {
         if (index == 0) {
           await refreshHome();
@@ -479,12 +494,13 @@ class _LiveCommunityState extends State<LiveCommunity> {
       }
     } catch (error) {
       if (mounted) {
-        message(
-          context,
-          isRateLimited(error)
-              ? 'Trop de contributions d’un coup. Réessaie dans une minute.'
-              : 'Enregistrement impossible. Vérifie ta connexion puis réessaie.',
-        );
+        message(context, switch (error) {
+          PostgrestException(message: 'Community suspension') =>
+            'La publication est suspendue temporairement pour ton compte.',
+          _ when isRateLimited(error) =>
+            'Trop de contributions d’un coup. Réessaie dans une minute.',
+          _ => 'Enregistrement impossible. Vérifie ta connexion puis réessaie.',
+        });
       }
     }
   }
@@ -518,6 +534,36 @@ class _LiveCommunityState extends State<LiveCommunity> {
     },
   );
 
+  Widget bulletin(Json row) => Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        heading('Journal du jour', 20),
+        Text("${row['edition']} · Par TruthBot"),
+        const SizedBox(height: 10),
+        heading(row['title'], 18),
+        const SizedBox(height: 6),
+        Text(row['summary']),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text('Sources'),
+          children: [
+            for (final source in (row['sources'] as List).cast<Json>())
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text("${source['publisher']} · ${source['title']}"),
+                subtitle: SelectableText(source['url']),
+              ),
+          ],
+        ),
+        TextButton(
+          onPressed: () => select(1),
+          child: const Text('Voir les débats'),
+        ),
+      ],
+    ),
+  );
+
   Widget home() => CommunityPage(
     title: 'TruthSpeaks',
     brand: true,
@@ -531,6 +577,15 @@ class _LiveCommunityState extends State<LiveCommunity> {
     ],
     children: [
       HomeAlert(onTap: openAlerts),
+      FutureBuilder<List<Json>>(
+        future: homeBulletin,
+        builder: (context, snapshot) {
+          final rows = snapshot.data;
+          return rows == null || rows.isEmpty
+              ? const SizedBox.shrink()
+              : bulletin(rows.first);
+        },
+      ),
       Padding(
         padding: const EdgeInsets.only(top: 9, bottom: 4),
         child: Row(
@@ -578,7 +633,7 @@ class _LiveCommunityState extends State<LiveCommunity> {
       child: column([
         heading(debates ? 'Aucun débat publié' : 'Aucun sondage publié', 16),
         const SizedBox(height: 5),
-        const Text('Les contributions apparaissent après validation.'),
+        const Text('Ta contribution sera visible dès sa publication.'),
         TextButton.icon(
           onPressed: () => create(tab),
           icon: const Icon(Icons.add),
@@ -1007,10 +1062,15 @@ class _LiveDebateState extends State<LiveDebate> {
       if (!mounted) return;
       comment.clear();
       setState(() => replies = load());
-      message(context, 'Commentaire envoyé en révision.');
-    } catch (_) {
+      message(context, 'Commentaire publié.');
+    } catch (error) {
       if (mounted) {
-        message(context, 'Commentaire indisponible. Réessaie plus tard.');
+        message(
+          context,
+          error is PostgrestException && error.message == 'Community suspension'
+              ? 'La publication est suspendue temporairement pour ton compte.'
+              : 'Commentaire indisponible. Réessaie plus tard.',
+        );
       }
     } finally {
       if (mounted) setState(() => sending = false);
@@ -1355,24 +1415,22 @@ class _LiveBotState extends State<LiveBot> {
       final history = [
         for (final turn in turns) {...turn, 'answer': turn['content']},
       ];
-      final reply = truthBotOnlineEnabled
-          ? await askTruthBot(history)
-          : await askSupabaseTruthBot(history);
+      final reply = await askSupabaseTruthBot(history);
       if (mounted) {
         setState(
           () => turns.add({
             'role': 'assistant',
             'content': reply['answer'],
-            'status': reply['state'],
             'steps': reply['steps'],
             'safety_note': reply['safety_note'],
             'signature': reply['signature'],
+            'turn_context': reply['turn_context'],
+            'context_signature': reply['context_signature'],
           }),
         );
       }
     } catch (error) {
       final status = switch (error) {
-        TruthBotRequestError(:final status) => status,
         FunctionException(:final status) => status,
         _ => null,
       };
@@ -1433,7 +1491,6 @@ class _LiveBotState extends State<LiveBot> {
                 TruthBotMessage(
                   text: turn['content'],
                   fromUser: turn['role'] == 'user',
-                  status: turn['status'],
                   steps: (turn['steps'] as List? ?? const [])
                       .whereType<String>()
                       .toList(),
@@ -1630,9 +1687,12 @@ class _LiveReviewState extends State<LiveReview> {
 
   Future<void> decide(Json candidate, String decision) async {
     if (submitting) return;
-    final response = await liveForm(context, 'Décision de révision', [
-      'Justification',
-    ]);
+    final suspend = decision == 'suspend';
+    final response = await liveForm(
+      context,
+      suspend ? 'Suspendre pendant 24 h' : 'Décision de révision',
+      ['Justification'],
+    );
     if (response == null || response.single.isEmpty || !mounted || submitting) {
       return;
     }
@@ -1640,11 +1700,11 @@ class _LiveReviewState extends State<LiveReview> {
     try {
       final saved = await widget.client
           .rpc(
-            'review_content',
+            suspend ? 'suspend_reported_contributor' : 'review_content',
             params: {
               'kind': candidate['kind'],
               'target': candidate['id'],
-              'decision': decision,
+              if (!suspend) 'decision': decision,
               'rationale_arg': response.single,
             },
           )
@@ -1652,7 +1712,7 @@ class _LiveReviewState extends State<LiveReview> {
       if (!mounted) return;
       message(
         context,
-        saved == true ? 'Décision enregistrée.' : 'Contenu indisponible.',
+        saved == true ? 'Décision enregistrée.' : 'Décision indisponible.',
       );
       setState(() => queue = load());
     } catch (_) {
@@ -1698,9 +1758,20 @@ class _LiveReviewState extends State<LiveReview> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(candidate['content']),
+                      if ((candidate['reporter_count'] as num? ?? 0) > 0)
+                        Text(
+                          "${candidate['reporter_count']} compte(s) ont signalé cet auteur",
+                        ),
                       Wrap(
                         spacing: 8,
                         children: [
+                          if ((candidate['reporter_count'] as num? ?? 0) >= 3)
+                            TextButton(
+                              onPressed: submitting
+                                  ? null
+                                  : () => decide(candidate, 'suspend'),
+                              child: const Text('Suspendre 24 h'),
+                            ),
                           TextButton(
                             onPressed: submitting
                                 ? null

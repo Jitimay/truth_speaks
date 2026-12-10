@@ -19,18 +19,25 @@ void main() {
     ]);
   });
 
-  test('replies are always unverified and keep the server signature', () {
+  test('replies keep the server signature without adding a status label', () {
     final reply = truthBotReply({
       'answer': 'Vérifie la source.',
       'verification_steps': ['Étape', 3],
       'sources': ['https://inventé.test'],
       'turn_signature': 'sig',
+      'turn_context': 'Vérifie la source.\n1. Étape',
+      'context_signature': 'context-sig',
       'safety_note': null,
     });
-    expect(reply['state'], 'Affirmation non vérifiée');
+    expect(reply.containsKey('state'), isFalse);
     expect(reply['sources'], isEmpty);
     expect(reply['steps'], ['Étape']);
     expect(reply['signature'], 'sig');
+    expect(truthBotHistory([reply]).single, {
+      'role': 'assistant',
+      'content': 'Vérifie la source.\n1. Étape',
+      'signature': 'context-sig',
+    });
     expect(reply.containsKey('safety_note'), isFalse);
     expect(
       () => truthBotReply({'answer': ' ', 'verification_steps': []}),

@@ -10,8 +10,8 @@ insert into public.team_roles(user_id,role) values
  ('72000000-0000-4000-8000-000000000003','verifier');
 insert into public.profiles(user_id,display_name) values
  ('72000000-0000-4000-8000-000000000001','Compte privé');
-insert into public.debates(id,author_id,title,body,category,anonymous)
-values ('72000000-0000-4000-8000-000000000010','72000000-0000-4000-8000-000000000001','Débat fictif','Un message fictif.','Dialogue',true);
+insert into public.debates(id,author_id,title,body,category,anonymous,status)
+values ('72000000-0000-4000-8000-000000000010','72000000-0000-4000-8000-000000000001','Débat fictif','Un message fictif.','Dialogue',true,'pending');
 insert into public.polls(id,author_id,question,category,closes_at,status) values
  ('72000000-0000-4000-8000-000000000020','72000000-0000-4000-8000-000000000001','Question fictive ?','Dialogue',null,'published'),
  ('72000000-0000-4000-8000-000000000021','72000000-0000-4000-8000-000000000001','Question close ?','Dialogue',now()-interval '1 minute','published');

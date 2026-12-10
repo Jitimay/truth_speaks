@@ -48,7 +48,7 @@ flutter run \
 
 With those values set, the welcome screen offers **Se connecter en ligne**. The Android and iOS preview supports email/password and Google sign-up and sign-in, password reset with an emailed 6-digit code, sign-out, account deletion, published alerts and sources, debates and comments, likes, reports, poll creation and voting, profile name editing, a role-gated review queue, and the server-backed TruthBot chat. The session is kept in the iOS Keychain or Android encrypted storage, so participants stay signed in across restarts; signing out or deleting the account removes it. Online TruthBot chat is held in memory. The browser build is for the offline demo. Deploy the [account deletion function](supabase/functions/delete-account/index.ts) if you enable this preview. It derives the deletion target from the authenticated session and requires a sign-in within five minutes. The service-role secret belongs only in the Edge Function runtime.
 
-New online contributions remain pending for human review. An authorized database operator can assign reviewer roles via `public.team_roles`. Authenticated reviewers can call `pending_reviews` and `review_content` with their user JWT. Verifiers can call `publish_alert` with evidence and a rationale. Publication and reviewer decisions are audited. Apply the SQL privacy checks on a disposable database using a database owner connection.
+New debates, comments and polls appear immediately for other signed-in participants. Moderators can still review reports and hide content. An authorized database operator can assign reviewer roles via `public.team_roles`. Authenticated reviewers can call `pending_reviews` and `review_content` with their user JWT. Verifiers can call `publish_alert` with evidence and a rationale. Publication and reviewer decisions are audited. Apply the SQL privacy checks on a disposable database using a database owner connection.
 
 ```sh
 psql "$TRUTHSPEAKS_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/privacy.sql
@@ -213,3 +213,11 @@ flutter build ipa --release \
 ```
 
 An unsigned Xcode archive must be signed before it can be installed on an iPhone.
+
+## Journal du jour
+
+La fonction Supabase `daily-bulletin` collecte les flux RSS publics d’Iwacu, de SOS Médias Burundi et de Yaga. Groq rédige le bulletin en français à partir des extraits. Les liens originaux restent visibles dans l’application. Une édition et son débat sont publiés ensemble, une seule fois par date locale, si au moins deux médias ont fourni des articles récents. TruthBot signe le débat et les membres peuvent le commenter.
+
+Après les migrations et le déploiement de la fonction, configurer `BULLETIN_JOB_TOKEN` comme secret de fonction et conserver la même valeur dans Vault sous `truthspeaks_bulletin_job_token`. Dans Vault, `truthspeaks_bulletin_url` contient l’URL complète de la fonction. Exécuter [le script de planification](supabase/jobs/daily_bulletin.sql) pour lancer la génération chaque jour à 08 h au Burundi.
+
+L’espace de révision propose une suspension de publication de 24 h à partir de trois comptes distincts ayant signalé les contributions d’un même auteur au cours des sept derniers jours. La décision est enregistrée avec sa justification.

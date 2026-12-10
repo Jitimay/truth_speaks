@@ -49,7 +49,7 @@ void main() {
     );
     await tap(find.byTooltip('Envoyer à TruthBot'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Affirmation non vérifiée'), findsOneWidget);
+    expect(find.textContaining('Affirmation non vérifiée'), findsNothing);
     expect(find.text('Étapes de vérification'), findsOneWidget);
     expect(
       find.text('Retrouve la première publication de l’image.'),

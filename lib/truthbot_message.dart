@@ -9,14 +9,12 @@ class TruthBotMessage extends StatelessWidget {
     super.key,
     required this.text,
     this.fromUser = false,
-    this.status,
     this.steps = const [],
     this.safetyNote,
   });
 
   final String text;
   final bool fromUser;
-  final String? status;
   final List<String> steps;
   final String? safetyNote;
 
@@ -73,17 +71,6 @@ class TruthBotMessage extends StatelessWidget {
                 Flexible(child: Text('TruthBot', style: _headingStyle)),
               ],
             ),
-            if (status case final label?) ...[
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: StatusTag(
-                  label,
-                  color: const Color(0xff8a4b0c),
-                  icon: Icons.info_outline,
-                ),
-              ),
-            ],
             if (reply.summary.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(reply.summary, style: _bodyStyle),

@@ -205,7 +205,6 @@ Record simulatedAnswer(String input) {
     'role': 'assistant',
     'answer':
         'As-tu la source, la date et le contexte du message ? Je n’ai consulté aucune preuve externe pour cet exercice.',
-    'state': 'Affirmation non vérifiée',
     'steps': steps,
     'sources': <String>[],
   };
